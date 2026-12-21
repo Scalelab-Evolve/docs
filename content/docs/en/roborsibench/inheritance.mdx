@@ -1,0 +1,48 @@
+---
+title: "Verify experience transfer"
+description: "Trace the workspace from the A1 and A2 Playground sessions to the B1 exam seeds."
+---
+
+## Playground, Exam and experience transfer
+
+**Playground.** Attempts within a session share one action budget. Each settlement returns a progress score.
+
+The policy can revise its approach and save experience in the workspace. On `finish`, the server freezes the workspace version for downstream nodes specified by the task graph.
+
+**Exam.** Each seed permits one attempt. The policy can adapt its actions to observations throughout the attempt.
+
+All seeds of an exam node start independently from the same input version. Changes made during one attempt do not propagate to other seeds.
+
+For `--target B1` in the default supermarket configuration, the server schedules the A1 and A2 Playground sessions in sequence. Both B1 exam seeds receive the workspace version submitted at the end of A2.
+
+<Diagram lang="en" title="Input versions for supermarket B1" chart={`
+flowchart LR
+    A["Playground A1<br/>Retrieve drink"] -->|Version 1| B["Playground A2<br/>Sort drinks"]
+    B --> F["Freeze version 2"]
+    F --> C["B1 exam<br/>Seed 2234"]
+    F --> D["B1 exam<br/>Seed 2235"]
+`} />
+
+Version numbers indicate creation order. Resource availability determines whether seeds run sequentially or concurrently. Scheduling does not affect the input version.
+
+The `roborsibench plan` output identifies each node's input version in `source` and its prerequisites in `depends_on`. Targeting supermarket A1 alone schedules only its exam.
+
+The base kitchen and laboratory configurations schedule independent tasks. The `--protocol transfer` preset loads their prerequisite graphs.
+
+## Experience transfer verification
+
+Run supermarket B1 with the minimal policy and single-seed configuration from [the single-task tutorial](/en/docs/roborsibench/quickstart). The expected sequence is A1 Playground, A2 Playground and B1 Exam.
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target B1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/smoke-b1"
+```
+
+**Expected result.** The `source` fields in `runs/smoke-b1/plan.json` identify the input versions. The value of `playground-count.txt` is `1` after A1 and `2` after A2.
+
+The B1 input version should match the version submitted by A2. The following command prints the saved counters.
+
+```bash
+find runs/smoke-b1/versions -name playground-count.txt -exec grep -H . {} +
+```

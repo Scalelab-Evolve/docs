@@ -1,0 +1,124 @@
+---
+title: Install RoboEvolve
+description: Set up simulation, the benchmark plugin and assets on Linux x86-64 and verify a first scene.
+---
+
+Use a Linux x86-64 machine with an NVIDIA RTX GPU and run the commands in Bash. If Isaac Sim and Isaac Lab are already installed, activate that environment and skip to “Check the Python environment”.
+
+## Create a simulation environment
+
+The reference environment uses Python 3.12, Isaac Sim 6.1, Isaac Lab 3.0.0, PyTorch 2.11.0+cu128 and Warp 1.17.0. Check the NVIDIA driver, Git LFS and `uv` before installing.
+
+```bash
+nvidia-smi
+git lfs version
+uv --version
+```
+
+For a new CUDA 12.8 environment, start in a parent directory and keep the IsaacLab source checkout. Check driver compatibility and SDK options in the [Isaac Sim 6.1 guide](https://docs.isaacsim.omniverse.nvidia.com/6.1.0/installation/install_python.html) and [Isaac Lab 3.0 guide](https://isaac-sim.github.io/IsaacLab/v3.0.0/source/isaaclab/installation.html).
+
+```bash
+uv venv --python 3.12 --seed .venv-roboevolve
+source .venv-roboevolve/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install 'isaacsim[all,extscache]==6.1.0.0' --extra-index-url https://pypi.nvidia.com
+git clone --branch v3.0.0 https://github.com/isaac-sim/IsaacLab.git
+export ISAACLAB_ROOT="$PWD/IsaacLab"
+(cd "$ISAACLAB_ROOT" && ./isaaclab.sh -i core)
+```
+
+## Check the Python environment
+
+For headless simulation, review the Isaac Sim license terms. Only after accepting them, run `export OMNI_KIT_ACCEPT_EULA=YES` in the shell that starts the simulator.
+
+```bash
+python - <<'PY'
+import sys
+from importlib.metadata import version
+from importlib.util import find_spec
+import torch
+
+print(sys.executable)
+assert sys.version_info[:2] == (3, 12)
+print("Isaac Sim", version("isaacsim"), "Warp", version("warp-lang"))
+print("Isaac Lab", find_spec("isaaclab").origin)
+print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)
+assert torch.cuda.is_available()
+PY
+```
+
+Check the interpreter and Isaac Lab source paths. If imports fail or CUDA is unavailable, check the active Python environment, GPU driver and PyTorch build.
+
+## Clone the simulator and benchmark
+
+<Callout>
+The source repositories currently require access. Sign in to GitHub and verify access to both [RoboEvolve](https://github.com/Scalelab-Evolve/RoboEvolve) and [RoboRSIBench](https://github.com/Scalelab-Evolve/RoboRSIBench) before cloning. If Git reports `Repository not found`, check your account and organization permissions.
+</Callout>
+
+Clone the benchmark at the revision selected by RoboEvolve. Run the rest of this guide from the RoboEvolve root. For an existing checkout, use `git submodule update --init --recursive` there.
+
+```bash
+git clone --recurse-submodules https://github.com/Scalelab-Evolve/RoboEvolve.git
+cd RoboEvolve
+git submodule status plugin/RoboRSIBench
+```
+
+## Download and verify assets
+
+Run this from the RoboEvolve root. Allow time for the initial LFS download and verification. If `assets/` already exists, skip cloning and verify it in place.
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets.git assets
+(cd assets && git lfs install --local && git lfs pull && sha256sum --quiet -c SHA256SUMS)
+```
+
+Already have the dataset? Skip the asset clone and follow the [asset setup guide](https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets) to link it at `assets/`. A successful checksum check prints nothing.
+
+## Install RoboEvolve, the plugin and rendering dependencies
+
+Install the project and benchmark together. Keep the renderer and Pink planner separate from the simulator's Python packages.
+
+```bash
+python -m pip install -e '.[benchmark,datasets-hdf5]' -e ./plugin/RoboRSIBench
+uv pip install --python "$(command -v python)" --target .cache/ovdeps --group ovrtx --only-binary :all:
+python -m venv .cache/pink
+.cache/pink/bin/python -m pip install -r plugin/tool/planner/pink_planner/requirements.txt
+```
+
+## Verify the installation
+
+```bash
+python -m pip show roboevolve roborsibench
+.cache/pink/bin/python -c "import pinocchio, pink"
+roborsibench plan --config plugin/RoboRSIBench/config/supermarket.yml --target A1
+```
+
+Check both package locations and look for `exam-A1-0` in the plan. This command does not start simulation. If the CLI is missing, return to the environment where you installed the plugin.
+
+[Run a first supermarket scene](/en/docs/roboevolve/first-scene) and check `report.json`. For policy integration continue to [benchmark preflight](/en/docs/roborsibench/install).
+
+## Lab scenes and mixed layouts
+
+**Laboratory setup.** Install the pinned physics packages in an isolated directory. Use the export below in a dedicated shell for direct laboratory runs. The benchmark launcher detects the default directory automatically.
+
+```bash
+python -m pip install --no-deps --require-hashes --target .cache/mujoco-autobio/packages \
+  -r roboevolve/engine/physics/mujoco_autobio/dependencies/requirements.txt
+export PYTHONPATH="$PWD/.cache/mujoco-autobio/packages${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+RoboEvolve bundles the AutoBio liquid solver at `roboevolve/scene/actor/actors/fluid/meshplane.so` for Linux x86-64. No separate download or path configuration is required.
+
+Verify the installed extension with the command below, then use lab A3 (`lab.A_single_aspiration`) to check liquid simulation.
+
+```bash
+python -c "from roboevolve.engine.physics.meshplane import load_meshplane; print(load_meshplane().__file__)"
+```
+
+**Mixed layouts.** If Isaac Lab reports that explicit worlds are unavailable, check your source revision against the [cloner patch](https://github.com/Scalelab-Evolve/RoboEvolve/blob/main/script/patches/isaaclab-explicit-worlds.patch). For a compatible checkout lacking `SUPPORTS_EXPLICIT_WORLD_STRATEGY`, set `ISAACLAB_ROOT` to that checkout and apply the patch once.
+
+```bash
+git -C "$ISAACLAB_ROOT" apply --check "$PWD/script/patches/isaaclab-explicit-worlds.patch" &&
+git -C "$ISAACLAB_ROOT" apply "$PWD/script/patches/isaaclab-explicit-worlds.patch"
+```

@@ -1,0 +1,36 @@
+---
+title: "场景与任务表"
+description: "查询 30 个任务的完整 ID、场景配置和目标代号。"
+---
+
+表格每列对应一个场景配置。以厨房为例，选择 `kitchen.yml` 和 `--target A1` 就会评测 `kitchen.A_place_ingredient`。直接使用仿真命令时，请填写完整的任务 ID。
+
+| 代号 | [超市](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/supermarket.yml) | [厨房](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/kitchen.yml) | [实验室](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/lab.yml) |
+| --- | --- | --- | --- |
+| A1 | `supermarket.A_get_drink` | `kitchen.A_place_ingredient` | `lab.A_pick_designated_tube` |
+| A2 | `supermarket.A_sort_drinks` | `kitchen.A_hang_mug` | `lab.A_turn_tube_cap` |
+| A3 | `supermarket.A_restock_shelf` | `kitchen.A_retrieve_spice` | `lab.A_single_aspiration` |
+| A4 | `supermarket.A_transfer_crate` | `kitchen.A_carry_pot` | `lab.A_close_thermal_cycler` |
+| A5 | `supermarket.A_scan_checkout` | `kitchen.A_pour_potato` | `lab.A_set_thermal_mixer` |
+| B1 | `supermarket.B_get_drink` | `kitchen.B_search_drawers` | `lab.B_rearrange_tubes` |
+| B2 | `supermarket.B_rotate_shelf_stock` | `kitchen.B_swap_pots` | `lab.B_sample_tubes` |
+| B3 | `supermarket.B_scan_inventory` | `kitchen.B_make_coffee` | `lab.B_load_balanced_centrifuge` |
+| C1 | `supermarket.C_get_dated_product` | `kitchen.C_fry_meat` | `lab.C_process_and_balance` |
+| C2 | `supermarket.C_open_freezer_get_drink` | `kitchen.C_clear_dishes` | `lab.C_transfer_cycler_to_centrifuge` |
+
+## 查看任务图
+
+```bash
+bench=plugin/RoboRSIBench
+roborsibench plan --config "$bench/config/supermarket.yml" --target C2 --include-task-graph
+```
+
+在 `task_graph` 中查看任务 ID 和前置关系，在 `nodes` 中查看实际执行顺序。超市 C2 会安排前置练习，厨房和实验室配置则将各个任务独立调度。需要一次选择多个任务时，可以重复指定 `--target`。 以上为单场景基础配置。`--protocol transfer` 对三个场景均应用前置关系。
+
+如果想了解策略会看到哪些指令，可以先在本地预览一份示例提示。
+
+```bash
+python "$bench/core/prompts/compose.py" "$bench/config/prompts/examples/kitchen.json"
+```
+
+[查看三种协议的调度差异](/zh/docs/roborsibench/protocols)

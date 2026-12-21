@@ -1,0 +1,51 @@
+---
+title: "Submission and scoring"
+description: "Declare an attempt with done or give_up and submit the entire Playground session with finish."
+---
+
+## Submission interface
+
+**End each Playground attempt with `done` or `give_up`.** Use `done` when public observations support completion and `give_up` when abandoning the attempt. Both settle the attempt and start the next one automatically.
+
+Group attempts by `tool` to count completion claims and abandonments. The `success` field records whether Check passed.
+
+| Situation | Return value | Effect |
+| --- | --- | --- |
+| Playground, claim completion | `{"tool":"done","args":{"seed_mode":"same"}}` | Record a completion claim, return progress and retry the same seed |
+| Playground, abandon this attempt | `{"tool":"give_up","args":{"seed_mode":"same"}}` | Record abandonment, return progress and retry the same seed |
+| Playground, submit the whole task | `{"tool":"finish","args":{"status":"done"}}` | Run `finalize()` and freeze the workspace for later tasks. Set status to `give_up` if unsuccessful |
+| Exam, declare completion | `{"tool":"done","args":{"seed_mode":"same"}}` | End the seed. Autonomous success also requires the final host Check to pass |
+| Exam, abandon the attempt | `{"tool":"give_up","args":{"seed_mode":"same"}}` | End the seed without claiming success |
+
+> Playground still supports `reset`, but it does not distinguish completion from abandonment, so avoid it for routine retries.
+
+## Attempt settlement and finalization
+
+- **Settle a Playground attempt.** The next attempt retains the workspace and remaining budget. Set `seed_mode="same"` to retry the current seed or `"random"` to resample. The default result is a progress score from 0 to 100. In the Playground add `"include_settled_attempt": true` to get an object with `generation`, `seed` and `score`.
+- **Submit the Playground task.** `finish` ends the entire Playground node. Provide `status` for a real policy and optionally a `reason`. When citing an earlier attempt, use its `generation`. In a custom loop call `await self.submit({"status":"done","generation":n})` and return. `submit` runs `finalize()` once before sending `finish`. Calling the native `finish` directly skips that hook.
+- **Submit an exam attempt.** Each seed allows a single attempt. Send `done` or `give_up` and return. Exam allows no retries, `finish` or Playground settlement details.
+
+The [defaults](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/exam_base.yml) allow 6,000 action steps per Playground task and 2,000 per exam seed. At the step limit the host sends a `finalizing` notice and `BasePolicy.run()` cancels the active `interact()`. Allow cancellation in a custom loop.
+
+| Phase | Callback | Available operations |
+| --- | --- | --- |
+| Playground | `on_finalizing(notice)` | By default calls `submit()`, which runs `finalize()` to save experience before sending `finish` |
+| Exam | `on_exam_finalizing(notice)` | Read the frozen frame with `obs, images = await self.observe(ref=notice["observation_ref"])`. Combine it with earlier evidence to choose `done` or `give_up`. Actions are disabled |
+
+Finalization lasts up to 300 seconds. Use `notice["remaining_seconds"]` for the remaining time. The default wall deadline is 18,000 seconds per exam seed including inference and tool calls. Reaching it closes the attempt immediately.
+
+## Scoring rules
+
+The policy declaration and terminal Check determine success for each valid exam attempt. The exam receipt acknowledges the declaration without disclosing a score.
+
+| Policy decision | Final Check | Seed outcome |
+| --- | --- | --- |
+| Declare `done` | Pass | Success |
+| Declare `done` | Fail | Failure, possibly with partial credit |
+| Declare `give_up` or time out without declaring completion | Even if it passes | No autonomous success |
+
+**Playground scoring.** The session score is the highest progress score across settled attempts and the final scene. A valid session succeeds if Check passes at any of those points.
+
+**Exam scoring.** In `report.json`, `exam_scoring.success_rate` is the number of successful seeds divided by the number of scored seeds.
+
+One success across two valid seeds yields 50%. The rate is `null` when there are no valid results. `exam_scoring.pending` counts seeds awaiting a score.

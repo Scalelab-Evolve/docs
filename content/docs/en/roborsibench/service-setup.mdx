@@ -1,0 +1,220 @@
+---
+title: "Example: connect SAM"
+description: "Configure a shared port, launch the model, check readiness and verify policy inference across two terminals."
+---
+
+## Prerequisites and process ownership
+
+Complete [the single-task tutorial](/en/docs/roborsibench/quickstart) and create `runs/policy-smoke.yml`. Use the **RoboEvolve repository root** as the working directory in both terminals.
+
+| Terminal | Environment | Operations |
+| --- | --- | --- |
+| A | Independent model environment | Start the service manually, keep it running throughout evaluation and stop it manually afterward |
+| B | RoboEvolve evaluation environment | Check service readiness, launch evaluation and verify results |
+
+Pass only `runs/sam-policy/` to `--policy`. Keep the service script and weights outside the policy directory. The Exam Server does not manage the external process.
+
+**Test scope.** The example uses `SamModel` and `SamProcessor` from Transformers to segment the first A1 RGB image with a center point prompt. The service returns the mask shape.
+
+The policy logs the result and submits `give_up`. The example defines its own `/health` and `/segment` HTTP endpoints. Existing SAM3 services require their respective request formats, prompts and mask decoders.
+
+## Shared port configuration
+
+The service script, health check and policy share the port configuration in `runs/sam-policy/ports.json`. Set `sam` to an available local port.
+
+Assign a distinct key and port to each service, for example `{"sam": 18714, "detector": 18715}`. Keep credentials out of this file. The commands below write the example configuration.
+
+```bash
+mkdir -p runs/sam-policy
+cat > runs/sam-policy/ports.json <<'JSON'
+{"sam": 18714}
+JSON
+
+cat > runs/policy-sam.yml <<'YAML'
+defaults: [policy-smoke.yml, _self_]
+policy:
+  cuda: false
+YAML
+```
+
+| Reader | Configuration source and access method |
+| --- | --- |
+| Service script | The operator passes `--ports runs/sam-policy/ports.json`. The script reads `sam` |
+| Health check | Reads `sam` from the same source file and checks the port before evaluation |
+| Policy | Read the source snapshot with `Path(__file__).with_name("ports.json")`. The relative path `Path("ports.json")` resolves in the workspace |
+
+## Service script and policy entry point
+
+This single-user example listens on `127.0.0.1` and handles requests sequentially. Shared or remote deployments need separate authentication, access controls and resource limits.
+
+**Service script.** `runs/sam-service.py` supports CPU and GPU inference. The service responds to health checks after loading the weights.
+
+```bash
+cat > runs/sam-service.py <<'PY'
+import argparse
+import io
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import torch
+from PIL import Image
+from transformers import SamModel, SamProcessor
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--ports", type=Path, required=True)
+parser.add_argument("--weights", required=True)
+parser.add_argument("--device", choices=["cpu", "cuda:0"], default="cpu")
+args = parser.parse_args()
+port = json.loads(args.ports.read_text())["sam"]
+if type(port) is not int or not 1024 <= port <= 65535:
+    raise ValueError("Invalid SAM port")
+
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self, result):
+        data = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path != "/health":
+            return self.send_error(404)
+        self.send_json({"service": "sam-demo", "ready": True, "device": args.device})
+
+    def do_POST(self):
+        if self.path != "/segment":
+            return self.send_error(404)
+        n = int(self.headers.get("Content-Length", 0))
+        if not 0 < n <= 4194304:
+            return self.send_error(400)
+        image = Image.open(io.BytesIO(self.rfile.read(n)), formats=["PNG"]).convert("RGB")
+        point = [image.width // 2, image.height // 2]
+        inputs = processor(images=image, input_points=[[point]], return_tensors="pt")
+        with torch.inference_mode():
+            masks = model(pixel_values=inputs["pixel_values"].to(args.device),
+                          input_points=inputs["input_points"].to(args.device)).pred_masks
+        if not torch.isfinite(masks).all():
+            return self.send_error(500)
+        self.send_json({"device": str(masks.device), "image": image.size,
+                        "shape": list(masks.shape)})
+
+with HTTPServer(("127.0.0.1", port), Handler) as server:
+    processor = SamProcessor.from_pretrained(args.weights, local_files_only=True)
+    model = SamModel.from_pretrained(args.weights, local_files_only=True).eval().to(args.device)
+    print("SAM ready", server.server_address, args.device, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+PY
+```
+
+**Policy entry point.** `runs/sam-policy/agent.py` reads the port from the source snapshot, sends a PNG image, checks the HTTP response and records the model request.
+
+```bash
+cat > runs/sam-policy/agent.py <<'PY'
+import asyncio
+import http.client
+import json
+from pathlib import Path
+from uuid import uuid4
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+PORT = json.loads(Path(__file__).with_name("ports.json").read_text())["sam"]
+
+def segment(png):
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=90)
+    try:
+        conn.request("POST", "/segment", png, {"Content-Type": "image/png"})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise RuntimeError(f"SAM returned HTTP {reply.status}")
+        return json.loads(reply.read())
+    finally:
+        conn.close()
+
+class Policy(BasePolicy):
+    async def interact(self):
+        obs, images = await self.observe()
+        png = next(data for meta, data in zip(obs["attachments"], images, strict=True)
+                   if meta["field"] == "rgb" and meta["format"] == "png")
+        async with self.interface.model_attempt(
+            request_id=uuid4().hex, role="vision", model="local-sam"
+        ):
+            result = await asyncio.to_thread(segment, png)
+        print("SAM OK", PORT, result, flush=True)
+        if obs["phase"] == "practice":
+            await self.submit({"status": "give_up"})
+        else:
+            await self.interface.call("give_up", {"seed_mode": "same"})
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+```
+
+## Service startup in terminal A
+
+Set `SAM_PYTHON` to an independent Python interpreter with PyTorch, Transformers and Pillow installed. Set `SAM_WEIGHTS` to the local directory containing the SAM weights and processor configuration. Replace the example paths below.
+
+GPU inference requires a CUDA build of PyTorch. The example uses GPU 0. Reserve memory for simulation when sharing the device. For CPU inference, replace `--device cuda:0` with `--device cpu`.
+
+```bash
+export SAM_PYTHON=/path/to/sam-env/bin/python
+export SAM_WEIGHTS=/path/to/local-sam
+```
+
+```bash
+CUDA_VISIBLE_DEVICES=0 "$SAM_PYTHON" runs/sam-service.py \
+  --ports runs/sam-policy/ports.json --weights "$SAM_WEIGHTS" --device cuda:0
+```
+
+**Readiness signal.** Keep the service in the foreground after terminal A prints `SAM ready`. If startup reports `Address already in use`, select another port in `ports.json` and restart the service.
+
+## Health check and evaluation in terminal B
+
+Activate the evaluation environment and run the health check. The expected output includes `SAM ready`, the configured port and the inference device. For connection refusals or timeouts, inspect the service log in terminal A and verify the port configuration.
+
+```bash
+python - <<'PY'
+import http.client
+import json
+from pathlib import Path
+
+port = json.loads(Path("runs/sam-policy/ports.json").read_text())["sam"]
+conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+conn.request("GET", "/health")
+reply = conn.getresponse()
+info = json.loads(reply.read())
+conn.close()
+if reply.status != 200 or info.get("service") != "sam-demo" or not info.get("ready"):
+    raise SystemExit("SAM is not ready")
+print("SAM ready", port, info["device"])
+PY
+```
+
+Launch A1 after the health check passes. If the output directory already exists, update both the `--output` path and the log path in `grep`.
+
+```bash
+roborsibench run --config runs/policy-sam.yml --target A1 \
+  --policy "$PWD/runs/sam-policy" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/sam-a1"
+grep "SAM OK" runs/sam-a1/exam-A1-0/agent-0.log
+```
+
+**Verification**
+
+| Check | Expected result |
+| --- | --- |
+| `agent-0.log` | `SAM OK` followed by port, inference device, image dimensions and mask shape |
+| `report.json` | The result row includes `local-sam` in `policy_model_attempts` and `give_up` in `reason` |
+| Health check after evaluation exits | `SAM ready` confirms that the external service runs independently of the evaluation process |
+
+## Shutdown and port changes
+
+- **Shutdown.** Press `Ctrl+C` in terminal A after all evaluations using the service have finished.
+- **Port change.** Update `ports.json` in the policy directory, restart the service, repeat the health check and start a new run with a fresh `--output` path.
+- **Resume.** The `resume` command reuses the original policy snapshot. The service must listen on the port specified in that snapshot.

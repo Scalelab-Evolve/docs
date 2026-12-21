@@ -1,0 +1,26 @@
+---
+title: Benchmark preflight
+description: Verify the plugin, assets and runtime launcher by loading supermarket A1 before running a policy.
+---
+
+## Prepare the environment
+
+Follow [Install RoboEvolve](/en/docs/roboevolve/install), including the extra dependencies for lab tasks when applicable. Activate the environment containing the benchmark plugin and enter the RoboEvolve root.
+
+## Check supermarket A1
+
+Start with supermarket A1. This command launches a GPU simulation and writes a reusable plan. It leaves the robot's ability to solve the task untested.
+
+```bash
+bench=plugin/RoboRSIBench
+mkdir -p runs
+trial=$(mktemp -d "$PWD/runs/bench.XXXXXX")
+launcher="$PWD/script/launch/roboevolve-python.sh"
+roborsibench preflight --config "$bench/config/supermarket.yml" --target A1 \
+  --runtime-launcher "$launcher" --output "$trial/check"
+cat "$trial/check/preflight.json"
+```
+
+Look for `"loaded": true` on every node. For a failed node, open `$trial/check/<node>/runtime.log` and check the asset mount, GPU memory and simulator dependencies. To retry or change the target, run the whole block again with a fresh directory.
+
+[Connect a first policy](/en/docs/roborsibench/quickstart)

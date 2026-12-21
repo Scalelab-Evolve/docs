@@ -1,0 +1,32 @@
+---
+title: RoboEvolve
+description: RoboEvolve 是机器人操作仿真平台，提供超市、厨房和实验室场景，支持复现任务、执行动作和检查任务完成情况。
+---
+
+<Overview lang="zh" simulator />
+
+## 一次仿真如何进行
+
+以超市取饮料为例。任务 ID `supermarket.A_get_drink` 选择任务，随机种子决定这次运行的初始条件。场景加载后，策略可以读取相机图像和关节状态，控制机械臂取出指定的饮料。
+
+任务判定函数（Check）会检查取出的饮料是否正确、瓶身在操作过程中是否保持直立，以及货架上的其他饮料是否仍然直立。报告分别记录完成状态和进度分，因此一次未完成的尝试也可能获得部分分数。
+
+复现实验时，请记录任务 ID、随机种子、仿真配置、代码和资产版本。
+
+## 场景与任务
+
+| 场景 | 典型操作 | 任务 ID 前缀 |
+| --- | --- | --- |
+| 超市 | 取饮料、补货、扫码结账 | `supermarket.` |
+| 厨房 | 摆放食材、挂杯子、搬锅 | `kitchen.` |
+| 实验室 | 拾取指定试管、旋转管盖、移液 | `lab.` |
+
+每个场景包含 10 个公开任务。仿真启动器使用完整任务 ID。RoboRSIBench 在选定场景后使用 A1 等短代号，具体映射见[场景与任务表](/zh/docs/roborsibench/tasks)。
+
+## 与 RoboRSIBench 的关系
+
+RoboEvolve 负责场景、物理仿真、机器人控制和 Check。任务使用的模型、材质、碰撞几何和机器人资源由 [RoboRSIBenchAssets](https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets) 提供。
+
+[RoboRSIBench](/zh/docs/roborsibench) 是运行在 RoboEvolve 上的独立评测插件，负责调度 Playground 和 Exam、管理策略工作区并汇总结果。盲考中，策略还需主动声明 `done`，且提交时的最终场景通过 Check，才能计为成功。
+
+首次使用可从[安装 RoboEvolve](/zh/docs/roboevolve/install)开始。完成[首个场景](/zh/docs/roboevolve/first-scene)后，即可进入[评测预检](/zh/docs/roborsibench/install)。

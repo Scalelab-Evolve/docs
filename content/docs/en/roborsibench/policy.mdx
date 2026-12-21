@@ -1,0 +1,48 @@
+---
+title: "Startup and hooks"
+description: "Choose a BasePolicy hook and understand how PolicyClient negotiates access."
+---
+
+**All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host. [Model calls and usage](/en/docs/roborsibench/models)
+
+## Initialization and handshake
+
+| Stage | Runtime behavior | Integration requirements |
+| --- | --- | --- |
+| Scheduling | [PolicyWorker](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/exam/worker.py) prepares the workspace from the node's input version and runs `python -P -m plugin.RoboRSIBench.policy.runner` | `--runtime-launcher` selects the simulation launcher. The client runner loads the policy entry point |
+| Client initialization | Connect to the server, apply the sandbox, import `agent.py` and instantiate `Policy(client)` | Overrides of `__init__` must call `super().__init__(interface)` first. Observation grants are available after the handshake |
+| Handshake complete | [run_policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/__init__.py) calls `policy.run()`, which runs `interact()` while listening for host events | Read `self.interface.phase` or `observation["phase"]` to identify the Playground (`practice`) and Exam (`exam`) phases |
+| First observation | The default loop follows `observe → decide → tool call` | Read the task, check permissions and remaining steps, then decide whether to request inference |
+
+## Policy methods and hooks
+
+| Integration requirement | Interface and behavior |
+| --- | --- |
+| Return one decision per observation | Override `async decide(self, observation, images)`. The base class loops, translates and dispatches decisions |
+| Record tool results | Implement the synchronous `on_tool_result(self, observation, tool, args, result)` callback for successful tool calls in the default loop |
+| Custom observation, action and retry scheduling | Override `async interact(self)` and call `self.interface` directly. Retain `BasePolicy.run()` to receive phase changes |
+| Save Playground experience or review evidence at the exam limit | Implement `async finalize(self)` and `async on_exam_finalizing(self, notice)` respectively, as described in [submission and scoring](/en/docs/roborsibench/submission) |
+
+During initialization, `handshake()` calls `configure_observation({})` (`observe.configure`) to obtain observation grants. Subsequent requests select subsets of the `fields` and `cameras` in `self.granted_observation` without renegotiating access. In the examples, `api` denotes `self.interface`, an instance of [PolicyClient](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py).
+
+## Decision loop within an attempt
+
+1. **Observe.** Identify the target, terminal conditions and continuous constraints. Read the available views, joint state and tool list.
+2. **Act.** Submit one target or a control sequence. Check the executed frame count in the receipt. Simulation can advance during both execution and inference.
+3. **Verify.** Compare a fresh observation with the task constraints. Continue, retry during the Playground phase or submit a result. The hidden Check, live score and success flag are unavailable during the attempt.
+
+For supermarket B1, verification covers the drink's identity, clearance from the cooler, grasp stability and the upright position of the remaining drinks. Gripper closure alone cannot establish these conditions.
+
+In the Playground, use `done` to claim completion or `give_up` to abandon an attempt. The server restarts the scene automatically. Use `finish` to submit the full session. [Submission and scoring](/en/docs/roborsibench/submission)
+
+[Configure observation permissions and keys](/en/docs/roborsibench/observation-config)
+
+## Interface reference in execution order
+
+See the [Server–Client API](/en/docs/roborsibench/client) for request arguments and return types.
+
+1. [Read instructions and build inputs](/en/docs/roborsibench/prompts)
+2. [Select observations and read images](/en/docs/roborsibench/observations)
+3. [Call a model and record usage](/en/docs/roborsibench/models)
+4. [Send actions and inspect receipts](/en/docs/roborsibench/actions)
+5. [Settle an attempt or publish experience](/en/docs/roborsibench/submission)

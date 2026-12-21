@@ -1,0 +1,26 @@
+---
+title: 评测预检
+description: 在运行 Policy 前检查插件、资产和仿真启动器，使用超市 A1 验证节点能否加载。
+---
+
+## 准备环境
+
+请先完成 [RoboEvolve 安装教程](/zh/docs/roboevolve/install)。如需评测实验室任务，请一并安装该页的实验室依赖。激活安装插件时使用的 Python 环境，进入 RoboEvolve 主仓根目录。
+
+## 预检超市 A1
+
+从超市 A1 开始。下面的命令会启动 GPU 仿真，确认场景可加载，并保存可复用的计划。预检阶段不会测量策略的解题能力。
+
+```bash
+bench=plugin/RoboRSIBench
+mkdir -p runs
+trial=$(mktemp -d "$PWD/runs/bench.XXXXXX")
+launcher="$PWD/script/launch/roboevolve-python.sh"
+roborsibench preflight --config "$bench/config/supermarket.yml" --target A1 \
+  --runtime-launcher "$launcher" --output "$trial/check"
+cat "$trial/check/preflight.json"
+```
+
+确认每个节点都有 `"loaded": true`。若预检失败，请打开 `$trial/check/<节点名>/runtime.log`，检查资产路径、显存和仿真依赖。重试或更换目标时，请重新执行整个命令块，使用新目录。
+
+[继续接入第一个策略](/zh/docs/roborsibench/quickstart)

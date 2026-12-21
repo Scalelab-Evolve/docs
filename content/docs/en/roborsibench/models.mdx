@@ -1,0 +1,27 @@
+---
+title: "Model calls and usage"
+description: "Use the host gateway or report usage for external model requests."
+---
+
+<Callout type="warn">
+**Route every Codex request through the evaluation host.** Use `model.call` for inference or `model.open` and `model.coding` for coding sessions. Launching Codex independently or contacting its upstream API directly bypasses the benchmark’s token meter.
+</Callout>
+
+Policies can run without Codex. Operators still start independent services such as SAM. Wrap those requests in `api.model_attempt(...)`. Self-reported usage cannot replace host metering for Codex.
+
+In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+
+**Model calls may incur charges.** Both default decisions and exam finalization can trigger model requests. Model-free operation requires overriding `decide` and `on_exam_finalizing` or providing a model-free interaction loop and finalization hook.
+
+| Purpose | Interface and behavior |
+| --- | --- |
+| Hosted Codex inference | `await self.ask_model(observation, images, purpose="decision", previous_result=self.last_result)` sends messages and RGB images via `model.call`. Decision mode requests JSON |
+| Coding session | `handle = await api.open_coding_session(role="policy", agent="codex")` uses `model.open`. Continue with `await api.coding_turn(handle, prompt, images=())` via `model.coding`. The host must have the corresponding model configured |
+| External model service | Wrap each actual request in `async with api.model_attempt(request_id=..., role=..., model=..., attempt=...) as report`. The context manager calls `model.begin` and `model.report`. Increment `attempt` for retries of the same request |
+| Program and verification log | `await api.record("program", details)` or `await api.record("verification", details)` calls `policy.record`. These events support review. Submission and scoring follow [submission and scoring](/en/docs/roborsibench/submission) |
+
+Inspect `model-usage.json` in each campaign directory. `by_source.gateway` contains host-metered usage. `by_source.policy` contains self-reported usage. Omit `api.model_attempt(...)` for Codex calls already metered by the host to avoid counting them twice.
+
+For an external service, populate `report["provider_request_id"]` and `report["usage"]` before leaving the context. Usage can include `input_tokens` and `output_tokens`. Omit unknown counts. Keep secrets out of logs.
+
+[Set up an external inference service](/en/docs/roborsibench/services)

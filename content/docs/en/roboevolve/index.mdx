@@ -1,0 +1,32 @@
+---
+title: RoboEvolve
+description: RoboEvolve is a robot manipulation simulator for supermarket, kitchen and laboratory tasks. Reproduce a scene, control a robot and inspect task outcomes.
+---
+
+<Overview lang="en" simulator />
+
+## How a simulation works
+
+Consider retrieving a drink. The ID `supermarket.A_get_drink` selects the task and a seed determines the initial conditions. A policy can read camera images and joint positions, then command the arm to retrieve the requested bottle.
+
+The task evaluator (Check) verifies the bottle’s identity, whether it stayed upright during handling and whether other drinks remained upright. The report separates completion from progress, so an incomplete attempt can earn partial credit.
+
+Record the task ID, seed, simulation settings, code revision and asset revision to reproduce a run.
+
+## Scenes and tasks
+
+| Scene | Example operations | Task ID prefix |
+| --- | --- | --- |
+| Supermarket | Retrieve drinks, restock shelves and scan products | `supermarket.` |
+| Kitchen | Place ingredients, hang a mug and carry a pot | `kitchen.` |
+| Laboratory | Pick a tube, turn a cap and aspirate liquid | `lab.` |
+
+Each scene has ten public tasks. The simulator uses full task IDs. RoboRSIBench uses short codes such as A1 within a selected scene. See [Scenes and tasks](/en/docs/roborsibench/tasks) for the mapping.
+
+## How RoboRSIBench fits in
+
+RoboEvolve handles scenes, physics, robot control and Check. [RoboRSIBenchAssets](https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets) supplies models, materials, collision geometry and robot resources.
+
+[RoboRSIBench](/en/docs/roborsibench) is a separate evaluation plugin. It schedules Playground and Exam sessions, manages policy workspaces and aggregates results. Exam success requires an explicit `done` declaration and a passing Check on the final scene at submission.
+
+Start with [installation](/en/docs/roboevolve/install) and [run a first scene](/en/docs/roboevolve/first-scene) before [benchmark preflight](/en/docs/roborsibench/install).

@@ -1,0 +1,38 @@
+---
+title: "Scenes and tasks"
+description: "Look up all 30 task IDs, scene configurations and target codes."
+---
+
+Each column uses its own configuration. For example, `--target A1` with `kitchen.yml` selects `kitchen.A_place_ingredient`. To run it directly in the simulator, use the full task ID.
+
+| Key | [Supermarket](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/supermarket.yml) | [Kitchen](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/kitchen.yml) | [Laboratory](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/lab.yml) |
+| --- | --- | --- | --- |
+| A1 | `supermarket.A_get_drink` | `kitchen.A_place_ingredient` | `lab.A_pick_designated_tube` |
+| A2 | `supermarket.A_sort_drinks` | `kitchen.A_hang_mug` | `lab.A_turn_tube_cap` |
+| A3 | `supermarket.A_restock_shelf` | `kitchen.A_retrieve_spice` | `lab.A_single_aspiration` |
+| A4 | `supermarket.A_transfer_crate` | `kitchen.A_carry_pot` | `lab.A_close_thermal_cycler` |
+| A5 | `supermarket.A_scan_checkout` | `kitchen.A_pour_potato` | `lab.A_set_thermal_mixer` |
+| B1 | `supermarket.B_get_drink` | `kitchen.B_search_drawers` | `lab.B_rearrange_tubes` |
+| B2 | `supermarket.B_rotate_shelf_stock` | `kitchen.B_swap_pots` | `lab.B_sample_tubes` |
+| B3 | `supermarket.B_scan_inventory` | `kitchen.B_make_coffee` | `lab.B_load_balanced_centrifuge` |
+| C1 | `supermarket.C_get_dated_product` | `kitchen.C_fry_meat` | `lab.C_process_and_balance` |
+| C2 | `supermarket.C_open_freezer_get_drink` | `kitchen.C_clear_dishes` | `lab.C_transfer_cycler_to_centrifuge` |
+
+## Inspect the task graph
+
+```bash
+bench=plugin/RoboRSIBench
+roborsibench plan --config "$bench/config/supermarket.yml" --target C2 --include-task-graph
+```
+
+Read `task_graph` for task IDs and parent relationships. The `nodes` section shows the actual schedule. Supermarket C2 has prerequisite Playground sessions. The kitchen and laboratory configurations schedule each selected task independently.
+
+Repeat `--target` to select multiple tasks. These are the base scene configurations. The `--protocol transfer` preset applies prerequisite graphs to all three scenes.
+
+To see the instructions a policy receives, render a sample prompt locally.
+
+```bash
+python "$bench/core/prompts/compose.py" "$bench/config/prompts/examples/kitchen.json"
+```
+
+[Compare protocol graphs](/en/docs/roborsibench/protocols)

@@ -1,0 +1,35 @@
+---
+title: "沙盒与工作区"
+description: "区分只读的策略快照和可写的经验目录，选择可跨节点保存的数据。"
+---
+
+**沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。`agent.py` 的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
+
+策略进程的当前目录 `Path.cwd()` 指向可写工作区。提示词中的 `@<workspace>/` 表示相对于该目录的路径。宿主分配实际路径，逻辑目录结构如下。
+
+```text
+code/
+  agent.py
+workspace/
+  prompts/
+    protocol.md
+    environments.md
+    embodiments.md
+    sensors.md
+    instruction.md
+  resources/
+  playground-count.txt
+```
+
+| 位置 | 用途与访问权限 | 保留范围 |
+| --- | --- | --- |
+| `Path(__file__).resolve().parent` | 只读。存放随策略提交的模块、参数和资源 | 在同一次运行及其恢复过程中保持不变 |
+| `Path("prompts")`、`Path("resources")` | 宿主提供的只读题面和资源。每次重置后重新读取 | 随当前任务更新，排除在经验版本之外 |
+| `Path("playground-count.txt")` 等工作区文件 | 可读写。存放笔记、技能脚本和参数 | 练习重试时保留，交卷后沿 `source` 指定的路径传递 |
+| 进程内变量、临时目录 | 暂存图像、计划和缓存 | 仅供当前进程使用，不用于跨节点传递经验 |
+
+**经验持久化。** [单任务教程](/zh/docs/roborsibench/quickstart)的 `finalize()` 将计数写入工作区。后续节点可在首次决策前检查文件是否存在，并通过 `Path("playground-count.txt").read_text()` 读取计数。技能参数、适用条件和验证结果也可采用相同方式保存。重要更新应在产生后及时写入，避免进程中断导致数据丢失。
+
+**数据访问范围。** 策略仅可使用当前任务材料、获准观测和允许继承的经验。禁止访问隐藏位姿、判分实现、专家轨迹和其他运行的记录。
+
+[检查工作区继承结果](/zh/docs/roborsibench/inheritance)

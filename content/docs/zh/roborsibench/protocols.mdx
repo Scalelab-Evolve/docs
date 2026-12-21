@@ -1,0 +1,42 @@
+---
+title: "三种评测协议"
+description: "按经验来源选择 Zero-shot、Direct 或 Transfer，比较同一任务的执行路径。"
+---
+
+评测协议决定每个考试任务的经验来源。练习（Playground）和盲考（Exam）是两个执行阶段。接口字段 `phase` 仍分别返回 `practice` 和 `exam`。三种协议采用相同的盲考成功条件。
+
+| 协议 | 练习与考试的关系 | 考试输入版本 | 默认考试范围 |
+| --- | --- | --- | --- |
+| Zero-shot（`zero-shot`） | 跳过练习，直接执行盲考 | 初始策略版本 `baseline` | 三个场景的全部 30 个任务 |
+| Direct（`direct`） | 每个任务从 `baseline` 独立练习，再对同一任务进行盲考 | 当前任务提交的练习版本 | 三个场景的全部 30 个任务 |
+| Transfer（`transfer`） | 按场景任务图练习目标任务的前置任务，再对目标任务进行盲考 | 仅包含目标任务前置经验的版本 | 每个场景的 B1–B3 和 C1–C2，共 15 个任务 |
+
+以超市 B1 为例，Zero-shot 直接考试，Direct 先练习 B1 再考 B1，Transfer 先练习 A1、A2 再考 B1。Direct 的练习种子和考试种子相互独立，各任务间不共享练习结果。Transfer 中，B 类任务可在完成自身盲考后作为 C 类任务的练习节点。该次练习仅用于后续任务，考试过程中产生的修改不参与继承。
+
+## Transfer 前置关系
+
+下表列出各目标的直接前置任务。调度器沿依赖关系递归展开全部祖先，并按输入版本组织练习。不同分支可能在不同输入版本上重复练习同一任务。
+
+| 目标 | 超市 | 厨房 | 实验室 |
+| --- | --- | --- | --- |
+| B1 | A1、A2 | A2、A3、A4 | A1 |
+| B2 | A3 | A4、A1 | A1、A2、A3 |
+| B3 | A2、A3、A4、A5 | A2、A5 | A4、A5 |
+| C1 | B1、B2 | B1、B2、B3 | B1、B2、B3 |
+| C2 | B1、B3 | B1、B3 | B2、B3 |
+
+默认每个目标有两个考试种子。三种协议分别产生 60、60 和 30 次计划内盲考。比较协议间的成功率时，应使用相同的目标任务与种子集合，并单独报告练习预算。
+
+## 对照执行计划
+
+<Callout type="warn">
+本页的 `--protocol` 命令适用于支持批量评测的候选版本。请先运行 `roborsibench plan --help`。如果没有 `--protocol` 选项，请使用[单场景配置](/zh/docs/roborsibench/tasks)。基础配置和三种协议的任务图可能不同。
+</Callout>
+
+```bash
+for protocol in zero-shot direct transfer; do
+  roborsibench plan --protocol "$protocol" --scene supermarket --target B1
+done
+```
+
+[启动单个协议或一次运行全部协议](/zh/docs/roborsibench/runs)

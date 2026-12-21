@@ -1,0 +1,49 @@
+---
+title: "交卷与评分"
+description: "用 done 和 give_up 声明尝试结果，用 finish 提交整个 Playground 会话。"
+---
+
+## 提交接口
+
+**Playground 建议使用 `done` 或 `give_up` 结束一次尝试。** 公开观测支持任务已完成时用 `done`，决定放弃本次尝试时用 `give_up`。两者都会结算并自动开始下一次尝试。
+
+统计时按尝试记录的 `tool` 区分完成声明与主动放弃，按 `success` 查看 Check 的实际判定。
+
+| 场景 | 返回值 | 效果 |
+| --- | --- | --- |
+| 练习，判断已完成 | `{"tool":"done","args":{"seed_mode":"same"}}` | 记录完成声明，返回进度分并重开当前种子 |
+| 练习，放弃本次尝试 | `{"tool":"give_up","args":{"seed_mode":"same"}}` | 记录主动放弃，返回进度分并重开当前种子 |
+| 练习，提交整项任务 | `{"tool":"finish","args":{"status":"done"}}` | 先执行 `finalize()`，再冻结工作区供后续任务继承。未成功时用 `give_up` 作为状态 |
+| 考试，声明完成 | `{"tool":"done","args":{"seed_mode":"same"}}` | 结束当前种子。自主成功还要求最终场景通过宿主 Check |
+| 考试，主动放弃 | `{"tool":"give_up","args":{"seed_mode":"same"}}` | 结束当前种子，本次不记为成功 |
+
+> Playground 仍支持 `reset`，但它不区分完成和放弃，不建议用于常规重试。
+
+## 尝试结算与阶段收尾
+
+- **练习尝试结算。** 再次尝试时保留工作区和剩余预算。`seed_mode="same"` 重试当前种子，`"random"` 重新抽取。默认返回 0 到 100 的进度分。练习请求中指定 `"include_settled_attempt": true` 时，返回包含 `generation`、`seed`、`score` 的对象。
+- **练习交卷。** `finish` 结束整个练习节点。正式策略应给出 `status`，可附 `reason`。若依据先前尝试作判断，传入对应的 `generation`。自定义循环调用 `await self.submit({"status":"done","generation":n})` 后返回。`submit` 会先运行一次 `finalize()`，直接调用原生 `finish` 会跳过这一步。
+- **考试交卷。** 每个种子只能尝试一次。发送 `done` 或 `give_up` 后返回。盲考不支持重试、`finish` 或练习结算信息。
+
+[默认配置](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/exam_base.yml)给每个练习任务 6,000 个动作步，每个考试种子 2,000 步。达到步数上限后，宿主发出 `finalizing` 通知，`BasePolicy.run()` 取消正在执行的 `interact()`。自定义循环应允许取消。
+
+| 阶段 | 收尾回调 | 允许的操作 |
+| --- | --- | --- |
+| 练习 | `on_finalizing(notice)` | 默认调用 `submit()`，通过 `finalize()` 保存经验后发出 `finish` |
+| 考试 | `on_exam_finalizing(notice)` | 用 `obs, images = await self.observe(ref=notice["observation_ref"])` 读取冻结帧，结合先前证据选择 `done` 或 `give_up`，不能再行动 |
+
+收尾最多 300 秒，以 `notice["remaining_seconds"]` 为准。考试每个种子的默认实际用时上限为 18,000 秒，包含推理与工具调用。达到该时限会立即关闭本次尝试。
+
+## 评分规则
+
+有效盲考尝试的成功判定取决于策略声明和最终 Check 结果。考试回执仅确认声明已被接收，不包含分数。
+
+| Policy 的决定 | 最终 Check | 本种子的结果 |
+| --- | --- | --- |
+| 提交 `done` | 通过 | 成功 |
+| 提交 `done` | 未通过 | 失败，可能有部分进度分 |
+| 提交 `give_up` 或到期未声明完成 | 即使通过 | 未获得自主成功 |
+
+**练习计分。** 取所有已结算尝试和最终场景中的最高进度分。有效练习会话中，任一判定点通过 Check 即记为练习成功。
+
+**盲考计分。** `report.json` 中的 `exam_scoring.success_rate` 等于成功种子数除以已计分种子数。若两个有效种子中有一个成功，成功率为 50%。无有效结果时该字段为 `null`。`exam_scoring.pending` 表示待计分的种子数。

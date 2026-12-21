@@ -1,0 +1,67 @@
+---
+title: "Batch evaluation"
+description: "Configure recording, launch one or more protocols and find per-scene reports."
+---
+
+**All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host. [Model calls and usage](/en/docs/roborsibench/models)
+
+<Callout type="warn">
+These `--protocol` commands require a build with batch evaluation support. Check `roborsibench plan --help` first. If the option is absent, use [a single-scene configuration](/en/docs/roborsibench/tasks). The base graph may differ from a protocol graph.
+</Callout>
+
+Before launching, set `policy_dir` to the absolute path of your [policy directory](/en/docs/roborsibench/quickstart). Run the commands in the same shell from the RoboEvolve root.
+
+## Recording environment and launch command
+
+Formal evaluations use the published seeds, budgets and recording settings. The default supermarket configuration includes exam seeds `2234` and `2235`.
+
+Recording requires a separate LeRobot environment. Run the installation commands from the repository root, or set `EVOLVE_LEROBOT_PYTHON` to the interpreter of an existing compatible environment.
+
+```bash
+python -m venv .cache/lerobot-env
+.cache/lerobot-env/bin/python -m pip install -e '.[datasets-lerobot]'
+export EVOLVE_LEROBOT_PYTHON="$PWD/.cache/lerobot-env/bin/python"
+```
+
+```bash
+roborsibench run --config plugin/RoboRSIBench/config/supermarket.yml --target A1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/recorded-a1"
+```
+
+## Running evaluation protocols
+
+`--protocol` selects the built-in protocol and scene configurations. `all` runs Zero-shot, Direct and Transfer in sequence. Each protocol evaluates the supermarket, kitchen and laboratory in that order.
+
+Each of the nine campaigns has its own policy snapshot, workspace and report. Keep the source and configuration unchanged throughout the batch. If the policy uses external models, [start the services manually](/en/docs/roborsibench/service-setup) before evaluation.
+
+**Plan preview.** This command resolves configuration and builds task graphs without starting simulation or invoking models.
+
+```bash
+roborsibench plan --protocol all --include-task-graph
+```
+
+**Run all protocols.** Execute from the RoboEvolve root with `policy_dir` set to the policy directory from [the single-task tutorial](/en/docs/roborsibench/quickstart).
+
+Configure the recording environment and verify assets and runtime dependencies for all three scenes first. The run uses the default seeds and budgets. Policies that use paid models may incur charges.
+
+```bash
+roborsibench run --protocol all --policy "$policy_dir" \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/all-protocols"
+```
+
+| Scope | Arguments |
+| --- | --- |
+| One protocol across scenes | Replace `all` with `zero-shot`, `direct` or `transfer` |
+| One scene | Add `--scene supermarket`, `--scene kitchen` or `--scene lab` |
+| Specific exam target | Add `--target B1` with `--scene`. Transfer requires a target with prerequisites. The scheduler expands its dependencies |
+| Scene preflight only | Replace `run` with `preflight`, omit `--policy "$policy_dir"` and select a separate output directory |
+
+Use a fresh output directory for each invocation. Use `--protocol` separately from `--config` and `--from-preflight`. Omitting `--protocol` preserves the single-scene configuration's scheduling rules. `practice_only` schedules Playground nodes only and cannot run the exam phase of Direct.
+
+**Results and recovery.** Each campaign writes to `<output>/<protocol>/<scene>/`. The `plan.json` file records nodes and input versions. The `exam_scoring` field in `report.json` contains exam outcomes.
+
+Pass a specific campaign directory, such as `runs/all-protocols/direct/kitchen`, to `inspect` or `resume`. Resuming an interrupted campaign restores that campaign only. Start any remaining campaigns individually with `--protocol` and `--scene`.
+
+[Troubleshoot and resume](/en/docs/roborsibench/troubleshooting)

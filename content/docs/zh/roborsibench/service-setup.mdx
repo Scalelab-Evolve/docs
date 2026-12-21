@@ -1,0 +1,216 @@
+---
+title: "实例：接入 SAM"
+description: "在两个终端中配置共享端口、启动模型、执行健康检查并核对策略的推理记录。"
+---
+
+## 前置条件与进程分工
+
+完成[单任务教程](/zh/docs/roborsibench/quickstart)的环境配置并创建 `runs/policy-smoke.yml`。两个终端的工作目录均为 **RoboEvolve 主仓根目录**。
+
+| 终端 | 运行环境 | 操作 |
+| --- | --- | --- |
+| A | 独立模型环境 | 手动启动外部服务，评测期间保持进程运行，评测结束后手动停止 |
+| B | RoboEvolve 评测环境 | 检查服务状态，启动评测并核对结果 |
+
+`--policy` 仅指定 `runs/sam-policy/`。服务脚本与模型权重保存在策略目录之外。Exam Server 不管理外部服务进程。
+
+**验证范围。** 示例使用 Transformers 的 `SamModel` 和 `SamProcessor`，以 A1 首帧 RGB 图像的中心点为提示执行一次分割。服务返回掩码形状，策略记录结果后提交 `give_up`。`/health` 和 `/segment` 为本示例定义的 HTTP 接口。接入已有 SAM3 服务时，应使用该服务规定的请求格式、提示和掩码解码方式。
+
+## 共享端口配置
+
+`runs/sam-policy/ports.json` 是服务脚本、健康检查和策略共用的端口配置文件。将 `sam` 设为本机空闲端口。多个服务使用不同的键和端口，例如 `{"sam": 18714, "detector": 18715}`。配置文件中不得包含凭据。以下命令会写入示例配置。
+
+```bash
+mkdir -p runs/sam-policy
+cat > runs/sam-policy/ports.json <<'JSON'
+{"sam": 18714}
+JSON
+
+cat > runs/policy-sam.yml <<'YAML'
+defaults: [policy-smoke.yml, _self_]
+policy:
+  cuda: false
+YAML
+```
+
+| 读取方 | 配置来源与读取方式 |
+| --- | --- |
+| 服务脚本 | 操作者通过 `--ports runs/sam-policy/ports.json` 指定源文件，服务读取 `sam` |
+| 健康检查 | 从同一个源文件读取 `sam`，在启动评测前检查该端口 |
+| 策略 | 通过 `Path(__file__).with_name("ports.json")` 读取源码快照中的文件。相对路径 `Path("ports.json")` 指向工作区 |
+
+## 服务脚本与策略入口
+
+示例仅监听 `127.0.0.1`，用于单机、单用户联调。服务串行处理请求。若将服务用于多人或远程环境，需要另行配置身份验证、访问控制和资源限制。
+
+**服务脚本** `runs/sam-service.py` 支持 CPU 和 GPU 推理。模型权重加载完成后，服务开始响应健康检查。
+
+```bash
+cat > runs/sam-service.py <<'PY'
+import argparse
+import io
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import torch
+from PIL import Image
+from transformers import SamModel, SamProcessor
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--ports", type=Path, required=True)
+parser.add_argument("--weights", required=True)
+parser.add_argument("--device", choices=["cpu", "cuda:0"], default="cpu")
+args = parser.parse_args()
+port = json.loads(args.ports.read_text())["sam"]
+if type(port) is not int or not 1024 <= port <= 65535:
+    raise ValueError("Invalid SAM port")
+
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self, result):
+        data = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path != "/health":
+            return self.send_error(404)
+        self.send_json({"service": "sam-demo", "ready": True, "device": args.device})
+
+    def do_POST(self):
+        if self.path != "/segment":
+            return self.send_error(404)
+        n = int(self.headers.get("Content-Length", 0))
+        if not 0 < n <= 4194304:
+            return self.send_error(400)
+        image = Image.open(io.BytesIO(self.rfile.read(n)), formats=["PNG"]).convert("RGB")
+        point = [image.width // 2, image.height // 2]
+        inputs = processor(images=image, input_points=[[point]], return_tensors="pt")
+        with torch.inference_mode():
+            masks = model(pixel_values=inputs["pixel_values"].to(args.device),
+                          input_points=inputs["input_points"].to(args.device)).pred_masks
+        if not torch.isfinite(masks).all():
+            return self.send_error(500)
+        self.send_json({"device": str(masks.device), "image": image.size,
+                        "shape": list(masks.shape)})
+
+with HTTPServer(("127.0.0.1", port), Handler) as server:
+    processor = SamProcessor.from_pretrained(args.weights, local_files_only=True)
+    model = SamModel.from_pretrained(args.weights, local_files_only=True).eval().to(args.device)
+    print("SAM ready", server.server_address, args.device, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+PY
+```
+
+**策略入口** `runs/sam-policy/agent.py` 从源码快照读取端口，发送 PNG 图像，检查 HTTP 响应并记录本次模型请求。
+
+```bash
+cat > runs/sam-policy/agent.py <<'PY'
+import asyncio
+import http.client
+import json
+from pathlib import Path
+from uuid import uuid4
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+PORT = json.loads(Path(__file__).with_name("ports.json").read_text())["sam"]
+
+def segment(png):
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=90)
+    try:
+        conn.request("POST", "/segment", png, {"Content-Type": "image/png"})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise RuntimeError(f"SAM returned HTTP {reply.status}")
+        return json.loads(reply.read())
+    finally:
+        conn.close()
+
+class Policy(BasePolicy):
+    async def interact(self):
+        obs, images = await self.observe()
+        png = next(data for meta, data in zip(obs["attachments"], images, strict=True)
+                   if meta["field"] == "rgb" and meta["format"] == "png")
+        async with self.interface.model_attempt(
+            request_id=uuid4().hex, role="vision", model="local-sam"
+        ):
+            result = await asyncio.to_thread(segment, png)
+        print("SAM OK", PORT, result, flush=True)
+        if obs["phase"] == "practice":
+            await self.submit({"status": "give_up"})
+        else:
+            await self.interface.call("give_up", {"seed_mode": "same"})
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+```
+
+## 服务启动（终端 A）
+
+`SAM_PYTHON` 指向已安装 PyTorch、Transformers 和 Pillow 的独立 Python 解释器。`SAM_WEIGHTS` 指向包含 SAM 权重及处理器配置的本地目录。将以下路径替换为实际路径。
+
+GPU 模式需要支持 CUDA 的 PyTorch。示例使用 GPU 0，与仿真共享设备时需预留显存。CPU 模式使用 `--device cpu` 替换 `--device cuda:0`。
+
+```bash
+export SAM_PYTHON=/path/to/sam-env/bin/python
+export SAM_WEIGHTS=/path/to/local-sam
+```
+
+```bash
+CUDA_VISIBLE_DEVICES=0 "$SAM_PYTHON" runs/sam-service.py \
+  --ports runs/sam-policy/ports.json --weights "$SAM_WEIGHTS" --device cuda:0
+```
+
+**就绪标志。** 终端 A 输出 `SAM ready` 后，保持服务进程在前台运行。若出现 `Address already in use`，修改 `ports.json` 中的端口并重新启动服务。
+
+## 健康检查与评测启动（终端 B）
+
+激活评测环境，执行以下健康检查。预期输出包括 `SAM ready`、共享配置中的端口和推理设备。连接被拒绝或超时时，检查终端 A 的服务日志和端口配置。
+
+```bash
+python - <<'PY'
+import http.client
+import json
+from pathlib import Path
+
+port = json.loads(Path("runs/sam-policy/ports.json").read_text())["sam"]
+conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+conn.request("GET", "/health")
+reply = conn.getresponse()
+info = json.loads(reply.read())
+conn.close()
+if reply.status != 200 or info.get("service") != "sam-demo" or not info.get("ready"):
+    raise SystemExit("SAM is not ready")
+print("SAM ready", port, info["device"])
+PY
+```
+
+健康检查通过后启动 A1。若输出目录已存在，须同步更新 `--output` 和 `grep` 中的路径。
+
+```bash
+roborsibench run --config runs/policy-sam.yml --target A1 \
+  --policy "$PWD/runs/sam-policy" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/sam-a1"
+grep "SAM OK" runs/sam-a1/exam-A1-0/agent-0.log
+```
+
+**验证结果**
+
+| 检查项 | 预期结果 |
+| --- | --- |
+| `agent-0.log` | `SAM OK` 后依次记录端口、推理设备、图像尺寸和掩码形状 |
+| `report.json` | 对应结果行的 `policy_model_attempts` 包含 `local-sam`，`reason` 为 `give_up` |
+| 评测退出后再次执行健康检查 | 仍返回 `SAM ready`，表明外部服务的生命周期独立于评测进程 |
+
+## 服务停止与端口变更
+
+- **停止服务。** 所有使用该服务的评测结束后，在终端 A 按 `Ctrl+C`。
+- **变更端口。** 更新策略目录中的 `ports.json`，重启服务并重新执行健康检查，然后使用新的 `--output` 目录启动评测。
+- **恢复评测。** `resume` 沿用原策略快照，服务须监听原快照中指定的端口。

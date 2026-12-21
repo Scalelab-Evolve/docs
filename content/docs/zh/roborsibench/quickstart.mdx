@@ -1,0 +1,96 @@
+---
+title: "运行首个策略"
+description: "创建一个无需模型的 agent.py，执行一次动作，交卷并检查报告。"
+---
+
+<Callout type="warn">
+**Codex 必须通过评测宿主调用。** 使用 Codex 的策略须通过 `model.call` 请求推理，或通过 `model.open` 和 `model.coding` 使用编程会话。直接从策略或外部服务启动 Codex、直连其上游接口，都会绕过宿主的 token 计量，评测器无法核算这部分消耗。
+</Callout>
+
+## 运行环境
+
+按照[安装指南](/zh/docs/roboevolve/install)配置仿真环境、评测插件和资产。所有命令均在 **RoboEvolve 主仓根目录**下的同一 Bash 会话中执行。最小示例使用 GPU 0 和默认 Linux Landlock 沙盒，无需模型凭据或 LeRobot。
+
+## 策略目录
+
+`--policy` 接收本地策略目录的路径。使用已有策略时，将 `policy_dir` 设为该目录的绝对路径，确认目录结构符合下列要求后执行[单任务测试](/zh/docs/roborsibench/quickstart)。自定义策略调用模型服务可能产生费用。
+
+- 根目录的 `agent.py` 必须导出继承 `BasePolicy` 的 `Policy` 类。随策略提交所需模块、配置和资源。
+- 输出目录位于策略目录之外。提交内容应排除符号链接、缓存、密钥和历史运行文件。
+- 服务端在评测启动时固定源码快照。修改策略源码后须新建运行。
+- 命令行工具仅执行本地评测，不自动上传结果。交付策略时应附上启动命令、配置及依赖、代码和资产版本。
+
+## 最小策略示例
+
+下文统一使用 Playground（练习）和 Exam（盲考）。代码中的 `observation["phase"]` 分别返回 `"practice"` 和 `"exam"`。
+
+以下命令在 `runs/` 下创建策略目录并输出其路径。示例用于验证观测读取、动作执行和结果提交。预期结果为评测流程正常结束，任务未完成。
+
+```bash
+mkdir -p runs
+policy_dir=$(mktemp -d "$PWD/runs/my-policy.XXXXXX")
+cat > "$policy_dir/agent.py" <<'PY'
+from pathlib import Path
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def decide(self, observation, images):
+        if self.last_result is None and "action" in observation["tools"] and observation.get("qpos"):
+            return {"tool": "action", "args": {"qpos": observation["qpos"], "steps": 1}}
+        if observation["phase"] == "practice":
+            return {"tool": "finish", "args": {"status": "give_up"}}
+        return {"tool": "give_up", "args": {"seed_mode": "same"}}
+
+    async def finalize(self):
+        path = Path("playground-count.txt")
+        count = int(path.read_text()) if path.exists() else 0
+        path.write_text(str(count + 1))
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+echo "$policy_dir"
+```
+
+策略在首帧将当前关节位置保持一个控制步，下一轮结束尝试。练习阶段将计数写入工作区，调用 `finish` 并明确传入 `status="give_up"`，考试阶段提交 `give_up`。示例重写了考试收尾回调，以避免触发基类的默认模型复核。
+
+## 单任务测试
+
+**测试配置。** `runs/policy-smoke.yml` 继承超市任务配置，仅保留考试种子 `2234` 并关闭录制。以下命令会覆盖同名文件。若该路径已有自定义配置，请使用其他文件名并同步修改后续命令。
+
+```bash
+mkdir -p runs
+cat > runs/policy-smoke.yml <<'YAML'
+defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
+exam:
+  recording: {enabled: false}
+  exam_seeds: [2234]
+YAML
+```
+
+**启动命令。** 超市任务 A1（`supermarket.A_get_drink`）无前置节点，可直接运行，无需单独预检。
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target A1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/smoke-a1"
+```
+
+每次新评测必须使用尚不存在的 `--output` 目录。切换终端后须重新设置 `policy_dir`。切换场景时，修改测试配置引用的场景 YAML，并从[任务表](/zh/docs/roborsibench/tasks)选取目标代号。服务端会自动展开前置节点。可通过 `roborsibench plan --config runs/policy-smoke.yml --target A1` 预览计划。
+
+**结果检查**
+
+```bash
+roborsibench inspect runs/smoke-a1 --node exam-A1-0
+```
+
+`runs/smoke-a1/report.json` 中的 `nodes["exam-A1-0"]` 记录节点状态，`rows[0]` 记录首个种子的结果。
+
+| 字段 | 示例值 | 含义 |
+| --- | --- | --- |
+| 节点 `status` | `completed` | 评测流程正常结束 |
+| `valid`、`used` | `true`、`1` | 本次结果有效，执行了一帧动作 |
+| `reason`、`success` | `give_up`、`false` | 策略主动放弃，未完成任务，符合示例预期 |
+| `score` | 可能大于零 | 表示任务进度。完成状态由 `success` 标识 |
+
+[扩展为自定义交互循环](/zh/docs/roborsibench/interaction) · [验证练习结果是否继承](/zh/docs/roborsibench/inheritance)

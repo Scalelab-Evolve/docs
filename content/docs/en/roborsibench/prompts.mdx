@@ -1,0 +1,73 @@
+---
+title: "Prompts and model inputs"
+description: "Read task constraints and reference images, assemble messages and inspect the bundled roles."
+---
+
+In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+
+## Prompt files and task constraints
+
+The host renders five documents from [platform templates](https://github.com/Scalelab-Evolve/RoboRSIBench/tree/main/config/prompts/platform) using the current scene, robot, sensors and evaluation phase. The preview command uses a sample configuration. The workspace files are authoritative at runtime.
+
+```bash
+python plugin/RoboRSIBench/core/prompts/compose.py plugin/RoboRSIBench/config/prompts/examples/supermarket.json
+```
+
+| File | Contents |
+| --- | --- |
+| `protocol.md` | Current phase, budgets, evidence restrictions and submission rules |
+| `environments.md` | Scene areas, equipment and visually similar objects |
+| `embodiments.md` | Robot model, joint order, units, control period, coordinate frames and control group dimensions |
+| `sensors.md` | Available cameras, sensor data types and authorized observation keys |
+| `instruction.md` | Target object, terminal conditions, continuous constraints and relative paths to reference resources |
+
+**Example instruction from supermarket A1**
+
+> Take a bottle of HOPPERS ROCK IPA from the middle shelf of the freezer and hold it fully clear of the cabinet. Keep the bottle upright throughout and leave the other drinks upright on their shelves.
+
+| Constraint | Evidence |
+| --- | --- |
+| Target identity | Product name and shelf level |
+| Terminal condition | The bottle is fully clear of the cooler and remains held by the robot |
+| Continuous constraints | The target stays upright and the other drinks remain upright on their shelves |
+
+Continuous constraints require evidence over time. The policy can update its record after each observation and use it in subsequent decisions and final review.
+
+## Model input construction
+
+`Policy.build_inputs` assembles task materials, observations and the previous tool result without making a model request. Call it from `decide` with `await self.build_inputs(observation)`.
+
+```python
+async def build_inputs(self, observation):
+    api = self.interface
+    docs = api.load_platform_prompts()
+    info = await api.task_info()
+    manifest, references = await api.call("resource.images")
+    messages = self.prompt_adapter.messages(
+        observation, purpose="decision", previous_result=self.last_result
+    )
+    return docs, info, messages, manifest, references
+```
+
+- `api.load_platform_prompts()` synchronously returns the five texts keyed by filename. `await api.task_info()` calls `task.info` for the current `instruction`, `resources`, `policy_available_keys` and other metadata.
+- `resource.images` returns a reference manifest and binary attachments. Pair `manifest["images"]` with `references` in order. Tasks without reference images return empty lists. Live views arrive in `images` paired with `observation["attachments"]`. Label reference and live images separately for a multimodal model.
+- `observation["prompts"]` includes platform text such as `system` and `task`. The default decision view adds `decision` guidance. `messages` produces two text messages. The `system` message describes rules and tools. The `user` JSON contains task materials, current observations and the previous tool result. Send images through the model's image channel.
+- Use `purpose="role", role_instructions="..."` to give a subrole specific instructions, such as asking a reviewer to list evidence and unknowns for each constraint. `purpose="finalize"` is for Playground wrap-up only. See the [message builder](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.py) and [policy prompts](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.yml).
+- Use `generation` to distinguish attempts. Cache documents and reference images within one generation. When a new attempt starts, discard old frame references, target locations and plans, and reload task materials, resources and observations. The same `seed` can occur in multiple generations.
+
+## Role prompts in the bundled policy
+
+The [bundled policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py) defines [four role prompts](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/stages.yml) for planning and execution in the Playground and Exam phases. The roles and filenames below are specific to this implementation. Custom policies may use different learning methods and storage formats.
+
+| Stage | Prompt and inputs | Output and destination |
+| --- | --- | --- |
+| Propose in the Playground | `practice.propose` receives observations, scored procedures and notes | Suggest a short procedure with observable cues, actions and a verification step. The policy converts the model's text `FINISH` into a `finish` tool call |
+| Act in the Playground | `practice.act` receives the procedure, latest observation, previous result and notes | Select one tool per turn. Save optional `notes` to `practice-notes.txt`. On settlement, `on_tool_result` appends `procedure`, `closed_by` and `score` to `experience.json`, clears the current plan and returns to the proposal stage |
+| Plan in the exam | `exam.plan` receives the seed's initial observation, inherited procedures and notes | Select and adapt relevant experience. Plan directly from the current observation when none applies |
+| Act in the exam | `exam.act` receives the plan, notes, current observation and previous result | Return one `{"tool": "...", "args": {}}` per turn. Adjust actions to the evidence and eventually declare `done` or `give_up` |
+
+**Example reviewer prompt**
+
+> Check target identity, end state and continuous constraints against the instruction. For each, list visible evidence and remaining uncertainties. If evidence is missing, state what the next observation should establish.
+
+The policy uses the review as input, selects an advertised tool and submits `done` when it judges the task complete. The host independently evaluates the terminal scene with Check.

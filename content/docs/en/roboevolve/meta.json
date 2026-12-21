@@ -1,0 +1,10 @@
+{
+  "title": "RoboEvolve",
+  "description": "Robot simulation",
+  "root": true,
+  "pages": [
+    "index",
+    "install",
+    "first-scene"
+  ]
+}

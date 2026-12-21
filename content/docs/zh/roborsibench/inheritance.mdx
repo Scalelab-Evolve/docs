@@ -1,0 +1,44 @@
+---
+title: "验证经验继承"
+description: "以超市 B1 为例，检查 A1、A2 练习生成的版本如何传给考试种子。"
+---
+
+## 练习、盲考与经验继承
+
+**练习（Playground）**
+
+同一练习会话内的多次尝试共享动作预算。每次结算返回本次尝试的进度分。策略可据此调整方案并将经验保存到工作区。`finish` 结束会话，服务端冻结工作区版本，供任务图指定的后续节点继承。
+
+**盲考（Exam）**
+
+每个种子仅允许一次尝试。策略可在尝试期间依据观测调整动作。同一考试节点的各个种子从相同的输入版本独立启动，彼此不继承运行期间的修改。
+
+以默认超市配置中的 `--target B1` 为例，服务端依次执行 A1 和 A2 练习，再将 A2 提交的工作区版本分配给 B1 的两个考试种子。
+
+<Diagram lang="zh" title="超市 B1 的输入版本" chart={`
+flowchart LR
+    A["A1 练习<br/>取饮料"] -->|版本 1| B["A2 练习<br/>整理饮料"]
+    B --> F["冻结版本 2"]
+    F --> C["B1 盲考<br/>种子 2234"]
+    F --> D["B1 盲考<br/>种子 2235"]
+`} />
+
+图中版本号表示生成顺序。考试种子可按可用资源串行或并行执行，执行顺序不影响输入版本。
+
+`roborsibench plan` 输出节点计划。`source` 指定输入版本，`depends_on` 列出必须先完成的节点。单独指定超市 A1 时仅执行 A1 盲考。单独使用厨房或实验室的基础配置时，各任务相互独立。`--protocol transfer` 会加载对应场景的前置关系。
+
+## 经验继承验证
+
+使用[单任务教程](/zh/docs/roborsibench/quickstart)的最小策略和单种子测试配置运行超市 B1。预期执行顺序为 A1 练习、A2 练习、B1 盲考。
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target B1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/smoke-b1"
+```
+
+**预期结果。** `runs/smoke-b1/plan.json` 中的 `source` 字段记录版本继承关系。A1 提交的 `playground-count.txt` 内容为 `1`，A2 提交时为 `2`。B1 的输入版本应与 A2 的提交版本一致。以下命令输出各版本的计数。
+
+```bash
+find runs/smoke-b1/versions -name playground-count.txt -exec grep -H . {} +
+```

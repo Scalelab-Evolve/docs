@@ -1,0 +1,51 @@
+---
+title: Server–Client API
+description: Send requests through self.interface and handle tool results, binary attachments and asynchronous events.
+---
+
+## Requests and results
+
+After the handshake, `api = self.interface` gives you the `PolicyClient` for this node. The default loop dispatches tools returned by `decide`.
+
+If you override `interact`, your policy must await receipts, manage retries and end the phase. Both paths consume the same server-side action budget.
+
+```python
+api = self.interface
+info = await api.task_info()
+manifest, images = await api.call("resource.images")
+print(api.phase, info["instruction"], len(images))
+```
+
+`await api.call(tool, args=None, *, images=(), request_id=None)` returns `(result, media)`. The first item is the structured response. The second contains binary attachments. Some convenience methods unpack or decode the response. Use `await` with each method below.
+
+| Client method | Server tool | Result |
+| --- | --- | --- |
+| `configure_observation({})` | `observe.configure` | Grants observation access and updates `phase`, `robot` and available keys during the base handshake |
+| `task_info()` | `task.info` | Instructions, resources and available keys |
+| `observe(fields=…, cameras=…, include=…)` | `observe` | Observation and attachments |
+| `read(keys, ref=…)` | `observation.read` | A value for one key or a mapping from one frame for a list |
+| `action(qpos=…, steps=…, request_id=…)` | `action` | Receipt and attachments. For native control groups pass `groups` and omit `qpos` and `valid_mask` |
+| `request_status(req)` | `request.status` | Status of an earlier request without replaying it |
+| `record("verification", details)` | `policy.record` | Acknowledges a verification log entry. The host still runs Check to score the scene |
+
+`api.load_platform_prompts()` reads the [five prompt files](/en/docs/roborsibench/prompts) synchronously. An external SAM service has a [separate HTTP port](/en/docs/roborsibench/services). The operator starts and stops it.
+
+## Correlate requests and frames
+
+Use `request_id` to determine what happened to an action. Use `observation_ref` to inspect the corresponding frame. The snippet requires access to both `exam/frame` and `exam/step_budget`.
+
+```python
+data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)
+same_frame = await api.read("exam/frame", ref=ref)
+assert same_frame == data["exam/frame"]
+```
+
+A client rejects duplicate IDs for concurrent pending requests. It generates an ID when you omit `request_id`. For actions that affect the scene, assign and retain an ID before sending, as in the [custom interaction loop](/en/docs/roborsibench/interaction).
+
+## Errors and finalization
+
+When the server rejects a request, `api.call` raises `ToolError`. Use `exc.reply["code"]` to [handle the error](/en/docs/roborsibench/actions). After a disconnect, `RequestDisconnected.reply["execution_state"]` is either `not_executed` or `unknown`. Check the receipt and scene before retrying an uncertain action.
+
+The server sends `finalizing` asynchronously. The base class cancels `interact` and invokes the appropriate [finalization hook](/en/docs/roborsibench/submission). Let cancellation propagate so the loop stops sending actions.
+
+[PolicyClient implementation](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)

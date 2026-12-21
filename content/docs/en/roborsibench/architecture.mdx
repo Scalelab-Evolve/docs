@@ -1,0 +1,81 @@
+---
+title: "Architecture and lifecycle"
+description: "Follow a node from scheduling through sandboxed execution and submission."
+---
+
+## Components and isolation boundaries
+
+The `roborsibench run` command starts an evaluation with the following components.
+
+| Component | Scope | Responsibilities |
+| --- | --- | --- |
+| Exam Server | Evaluation run | Schedule task nodes, advance simulation, manage budgets and experience versions, run Check and aggregate results |
+| Exam Client | One Playground session or exam seed | Connect to the server, apply the sandbox, load `agent.py` and run the policy |
+| Policy | Current client process | Access authorized operations through `self.interface`, run the decision loop and submit results |
+| External model service | Independent operator-managed process | Load model weights, handle policy inference requests and return results |
+
+<Diagram lang="en" title="Processes and sandbox boundaries" chart={`
+flowchart TB
+    S["Exam Server<br/>Schedule · Simulate<br/>Score · Version"]
+    G["Host Codex gateway<br/>model.call · model.coding"]
+    subgraph C["Exam Client · Policy sandbox"]
+        API["PolicyClient · self.interface"]
+        P["agent.py · Policy"]
+        K["Codebase<br/>agent.py · ports.json"]
+        W["Workspace<br/>Memory + task inputs"]
+        API <--> P
+        K --> P
+        P <--> W
+    end
+    S <-->|Observations · Actions · Receipts| API
+    S -->|Codex requests and token metering| G
+    U["Operator"] -->|Manual start and stop| T["External SAM service<br/>Separate Python"]
+    F["Policy source<br/>ports.json"] -.->|Read at startup| T
+    F -.->|Snapshot| K
+    P <-->|HTTP| T
+`} />
+
+**All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host.
+
+**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing `agent.py`. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
+
+**Port configuration.** The dotted lines indicate two uses of `ports.json`. The operator starts the external service before evaluation. The service reads the file from the policy source directory. The policy reads the copy in the run's read-only snapshot.
+
+## Client lifecycle
+
+<Diagram lang="en" title="Exam Client and Exam Server" chart={`
+sequenceDiagram
+    participant S as Exam Server
+    participant C as Exam Client
+    participant P as Policy
+    S->>S: Select node, scene and input version
+    S->>C: Start runner in workspace
+    C->>S: Connect request and receipt channels
+    C->>C: Apply sandbox
+    C->>P: Import agent.py and create Policy
+    P->>S: handshake / observe.configure
+    S-->>P: Phase and observation grants
+    loop Until retry or submission
+        P->>S: Read task and observations
+        S-->>P: State, images and budget
+        P->>P: Infer and check evidence
+        P->>S: Act if necessary
+        S-->>P: Action receipt
+    end
+    alt Playground
+        opt Retry
+            P->>S: done / give_up
+            S-->>P: Score and restart the observation loop
+        end
+        P->>S: Save experience and submit finish
+        S->>S: Freeze workspace version
+    else Exam
+        P->>S: Declare done or give_up
+        S->>S: Score declaration and terminal Check
+    end
+    S->>C: Reap processes and archive records
+`} />
+
+The diagram shows voluntary submission. In the Playground, `done` or `give_up` restarts the scene and resumes the observation loop in the same process without reloading `agent.py`. When the action budget is exhausted, the server sends a `finalizing` event and the client enters [finalization](/en/docs/roborsibench/submission).
+
+[Trace workspace versions](/en/docs/roborsibench/inheritance) · [Explore external service lifecycles](/en/docs/roborsibench/services)

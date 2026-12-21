@@ -1,0 +1,48 @@
+---
+title: "Actions and receipts"
+description: "Distinguish policy tools from native requests and reconcile actions using request IDs and frame references."
+---
+
+In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+
+## Actions and receipts
+
+Send a joint target as `{"tool": "action", "args": {"qpos": q, "steps": 1}}`. Supply `q` as a list ordered by `joint_names`, in radians for revolute joints and metres for prismatic joints.
+
+A matching boolean `valid_mask` selects a subset of joints. A sequence of shape `[T, D]` supplies T control frames.
+
+For native control groups, use `args.groups` instead of top-level `args.qpos`. Use `chassis/twist` only when advertised by the mobile robot. Velocities are in metres per second and radians per second. Velocity targets can persist. Send zero velocity to stop.
+
+```json
+{"tool":"action","args":{"groups":{"chassis":{"action_type":"twist","values":[0,0]}},"steps":1}}
+```
+
+| Name | Arguments and availability |
+| --- | --- |
+| `move_ee` | Return it only if listed in the `tools` passed to `decide`. Choose an `arm`, an absolute environment-frame `pose` as `[x,y,z,w,qx,qy,qz]` with position in meters, `gripper` from 0 closed to 1 open, and optional `steps`. The [adapter](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/adapter.py) converts it to `action`. Use native tools when calling `api.call` directly |
+| `navigation.map` | Send `{}` to get metadata and a PNG of the explored area. The default loop stores map attachments in `self.navigation_images` separately from live camera images |
+| `navigation.velocity` | Supply body-frame `vx`, `wz` and a positive integer `steps`. Set `wz=0` to drive straight or `vx=0` to turn in place. Check `velocity_limits` and observe again after stopping |
+| `await api.call(tool, args)` | Returns `(result, media)`. The type of `result` depends on the tool. Playground settlement returns a numeric progress score by default |
+
+## Action receipt fields
+
+| Field | Meaning |
+| --- | --- |
+| `requested_steps`, `admitted_steps`, `executed_steps` | Requested, budget-admitted and executed control steps |
+| `budget_before`, `budget_after` | Action budget before and after execution |
+| `start_frame`, `end_frame` | First and last frame of the action interval |
+| `observation_ref` | Reference for reading the observation at action completion |
+
+The `read_keys` argument selects additional observations at action completion. Simulation may advance during inference. Use current evidence for subsequent decisions.
+
+## Tool errors
+
+The default loop stores tool errors in `self.last_result`. In a custom loop, import `ToolError` from `plugin.RoboRSIBench.core.interface.wire` and handle errors according to `exc.reply["code"]`.
+
+| Error code or condition | Handling |
+| --- | --- |
+| `PERMISSION_DENIED` | Narrow the request to the current phase, authorized keys and cameras |
+| `FRAME_EXPIRED` | Read a fresh frame and verify the target again. Discard the old reference |
+| `STEP_LIMIT` | Some frames may have executed. Check the receipt and wait for finalization without resending |
+| `SCENE_READ_ONLY` | The scene is frozen. Review the evidence and declare an outcome |
+| Action sent with uncertain outcome | Keep the original `request_id` and check `await api.request_status(req)` (`request.status`). Observe again if still uncertain to avoid repeating the action |

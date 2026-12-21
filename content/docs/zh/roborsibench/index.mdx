@@ -1,0 +1,25 @@
+---
+title: "RoboRSIBench"
+description: "评测机器人策略如何从练习中积累经验，在独立种子上解决任务，并判断何时交卷。"
+---
+
+<Overview lang="zh" />
+
+## 评测流程
+
+评测分为练习（Playground）和盲考（Exam）。服务端根据协议展开任务图，为每个节点指定策略源码和工作区版本。Zero-shot 跳过练习，Direct 在目标任务上练习，Transfer 从前置任务继承经验。每个盲考种子都从指定版本独立启动。
+
+**策略（Policy）是评测的提交单元。** 策略负责选择观测、生成动作、判断是否重试、保存经验并提交结果。策略可组合模型、规划器、控制器和记忆模块，也可协调多个智能体（Agent）。练习阶段允许通过更新工作区内的技能、参数或记录实现迭代，无需更新模型权重。
+
+**盲考成功条件**
+
+一次有效的盲考尝试须同时满足以下条件才计为成功。
+
+1. 策略根据公开观测主动提交 `done`。
+2. 提交时的最终场景通过任务判定函数（Check）。
+
+场景达到目标状态不会自动触发交卷。
+
+## 第一次接入
+
+[安装 RoboEvolve](/zh/docs/roboevolve/install) → [评测预检](/zh/docs/roborsibench/install) → [运行超市 A1](/zh/docs/roborsibench/quickstart) → [验证 B1 的经验继承](/zh/docs/roborsibench/inheritance) → [启动批量评测](/zh/docs/roborsibench/runs)

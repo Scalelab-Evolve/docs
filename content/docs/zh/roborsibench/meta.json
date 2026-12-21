@@ -1,0 +1,33 @@
+{
+  "title": "RoboRSIBench",
+  "description": "策略评测",
+  "root": true,
+  "pages": [
+    "index",
+    "---评测原理---",
+    "protocols",
+    "tasks",
+    "architecture",
+    "---接入教程---",
+    "install",
+    "quickstart",
+    "inheritance",
+    "---接入 Policy---",
+    "policy",
+    "client",
+    "workspace",
+    "prompts",
+    "observation-config",
+    "observations",
+    "actions",
+    "models",
+    "submission",
+    "interaction",
+    "---自定义服务---",
+    "services",
+    "service-setup",
+    "---正式评测---",
+    "runs",
+    "troubleshooting"
+  ]
+}

@@ -1,0 +1,128 @@
+---
+title: 配置观测权限与允许键
+description: 从超市 A1 开始，限制机器人字段和传感器通道，检查 Policy 实际收到的键和图像。
+---
+
+## 从授权到取帧
+
+任务先公布可读数据。服务端根据 YAML 中的 `policy.observation` 筛选机器人字段和传感器键，握手时将结果交给 Policy。每次取帧只能在授权范围内选择。增加配置项无法公开任务隐藏的状态。
+
+| 需要决定的内容 | 在哪里配置或查看 |
+| --- | --- |
+| 允许哪些机器人字段、传感器数据 | `policy.observation.fields` 和 `policy.observation.sensors` |
+| 默认循环每轮请求什么 | `policy.rollout_observation.fields` 和 `include` |
+| 当前任务最终授权了什么 | `self.granted_observation` 和 `self.interface.policy_available_keys` |
+| 本次需要哪些视角或额外数据 | `await self.observe(...)` 或 `await self.interface.read(...)` |
+
+## 为超市 A1 编写配置
+
+先完成[安装](/zh/docs/roboevolve/install)和[评测预检](/zh/docs/roborsibench/install)。在主仓根目录的同一 Bash 会话中执行。示例写入 `runs/observe-a1.yml`，保留机器人描述、当前关节位置和头部相机 RGB。`plan` 只检查计划，实际授权需要启动任务后查看。
+
+```bash
+mkdir -p runs
+cat > runs/observe-a1.yml <<'YAML'
+defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
+exam:
+  recording: {enabled: false}
+  exam_seeds: [2234]
+policy:
+  observation:
+    fields: [description, qpos]
+    sensors:
+      head_camera: [rgb]
+  rollout_observation:
+    fields: [description, qpos]
+    include: [step_budget, images]
+YAML
+roborsibench plan --config runs/observe-a1.yml --target A1
+```
+
+<Callout type="warn">
+重新声明 `policy.observation` 会整体替换继承的权限。仅写 `fields` 而省略 `sensors` 会关闭传感器访问。如果只想减少默认每帧读取的内容，保留原有授权，仅设置 `policy.rollout_observation`。
+</Callout>
+
+## 用无模型策略核对授权
+
+以下策略在 A1 盲考中读取一帧，打印权限和附件，再以 `give_up` 结束。它不会调用模型或驱动机器人。
+
+```bash
+probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
+cat > "$probe/agent.py" <<'PY'
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.interface
+        print("GRANT", self.granted_observation, flush=True)
+        print("KEYS", sorted(api.policy_available_keys), flush=True)
+        print("TASK_KEYS", self.task_observation_keys(), flush=True)
+
+        obs, images = await self.observe()
+        print("FRAME", obs["frame"], "QPOS", len(obs["qpos"]),
+              "IMAGES", len(images), flush=True)
+        print("ATTACHMENTS", obs["attachments"], flush=True)
+        await api.call("give_up", {"seed_mode": "same"})
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+
+trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
+roborsibench run --config runs/observe-a1.yml --target A1 \
+  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$trial/eval"
+cat "$trial/eval/exam-A1-0/agent-0.log"
+```
+
+在参考环境中，`GRANT` 只列出 `description`、`qpos` 和 `head_camera` 的 RGB 通道。`KEYS` 列出以下四条路径。
+
+```text
+robot/robot/embodiment
+robot/robot/qpos
+sensor/head_camera/rgb
+view/description
+```
+
+`TASK_KEYS []` 表示没有额外的任务读数。`QPOS 16 IMAGES 1` 表示收到 16 个关节位置值和一张图像。`ATTACHMENTS` 显示 `rgb`、`png` 和 `[480, 640, 3]`。换任务后应以当前授权为准。
+
+## 编写允许键规则
+
+- `fields` 可选 `description`、`qpos`、`target_qpos`、`qvel`、`arms`、`chassis` 和 `kinematics`。省略时保留任务公开的机器人字段。`fields: []` 清空这组字段。
+- `sensors` 的左侧写传感器名称或区分大小写的模式，右侧写精确键名列表。只有名称允许使用 `*` 和 `?`。以星号开头的模式必须加引号。
+- 同时命中多个模式时取并集。精确名称优先于所有模式。空列表可以单独关闭某个传感器。
+- 相机可选 `rgb`、`depth` 和 `calibration`。标定权限对应 `intrinsic_matrices`、`pos_w` 和 `quat_w_world`，需任务本身提供。扫码器的 `result` 对应 `sensor/scanner/result`。
+
+例如，要让 A5 使用扫码器并限制相机，请替换上例的 `policy.observation.sensors`。
+
+```yaml
+sensors:
+  "*_camera": [rgb]
+  head_camera: [rgb, depth, calibration]
+  right_camera: []
+  scanner: [result]
+```
+
+切换到超市 A5 并使用新的输出目录。`self.task_observation_keys()` 返回额外的任务键。先确认路径存在，再在 `interact` 中随本帧一起请求。
+
+```python
+key = "sensor/scanner/result"
+if key in self.task_observation_keys():
+    obs, images = await self.observe(
+        fields=["qpos"], cameras={}, include=["step_budget"], task_keys=[key]
+    )
+    print(obs["task_observations"][key])
+```
+
+## 默认读取与排错
+
+`self.observe()` 默认优先选头部 RGB，缺少该视角时选择首个有 RGB 的相机。`include: [step_budget]` 可以省去图像附件。需要深度或特定相机时，在代码中[按帧选择通道](/zh/docs/roborsibench/observations)。
+
+| 现象 | 检查项 |
+| --- | --- |
+| 配置加载失败 | 使用 `policy.observation.sensors`。旧的顶层 `allowed_observation`、`policy.rollout_observation.cameras` 和 `ref` 都会被拒绝。 |
+| `PERMISSION_DENIED` | 核对最终授权，移除未授权字段。批量读取中有一个键越权就会拒绝整次请求。 |
+| 相机已授权但没有图像 | 确认 `include` 包含 `images` 并选择了已授权的 RGB 或深度通道。仅选择标定参数不会返回像素。 |
+| `KEYS` 没有 `exam/frame` | `exam/` 元数据单独校验。使用 `await self.interface.read("exam/frame")` 读取帧号，`exam/seed` 和 `exam/generation` 仅在 Playground 可用。 |
+
+正式评测使用指定配置。上面的自定义配置用于本地接入验证。

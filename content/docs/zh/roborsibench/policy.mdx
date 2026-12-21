@@ -1,0 +1,48 @@
+---
+title: "启动、握手与回调"
+description: "选择 BasePolicy 扩展点，了解 PolicyClient 如何获得接口权限。"
+---
+
+**使用 Codex 时必须通过评测宿主发起请求。** 绕过宿主的调用无法计入 Codex token 消耗。 [查看模型调用与计量](/zh/docs/roborsibench/models)
+
+## 初始化与握手
+
+| 阶段 | 运行行为 | 接入要求 |
+| --- | --- | --- |
+| 服务端调度 | [PolicyWorker](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/exam/worker.py) 根据节点输入版本准备工作区，执行 `python -P -m plugin.RoboRSIBench.policy.runner` | `--runtime-launcher` 指定仿真运行时启动器。客户端启动器负责加载策略入口 |
+| 客户端初始化 | 连接服务端，启用沙盒，导入 `agent.py` 并实例化 `Policy(client)` | 重写 `__init__` 时先调用 `super().__init__(interface)`。观测权限在握手完成后可用 |
+| 握手完成 | [run_policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/__init__.py) 调用 `policy.run()`，由其并发执行 `interact()` 和事件监听 | 通过 `self.interface.phase` 或 `observation["phase"]` 识别练习（Playground，`practice`）和盲考（Exam，`exam`） |
+| 首次观察 | 默认循环执行 `observe → decide → 工具调用` | 先读题、确认权限和剩余步数，再决定是否请求外部模型 |
+
+## 策略接口与回调
+
+| 接入需求 | 接口与行为 |
+| --- | --- |
+| 每轮根据观测返回一个决定 | 重写 `async decide(self, observation, images)`，由基类负责循环、翻译和发送 |
+| 记录工具执行结果 | 重写同步回调 `on_tool_result(self, observation, tool, args, result)`，处理默认循环中成功返回的工具结果 |
+| 自定义观测、动作和重试顺序 | 重写 `async interact(self)` 并直接调用 `self.interface`。保留 `BasePolicy.run()` 以接收阶段切换通知 |
+| 保存练习成果或在考试结束前复核 | 分别实现 `async finalize(self)` 和 `async on_exam_finalizing(self, notice)`，见[交卷与评分](/zh/docs/roborsibench/submission) |
+
+初始化期间，`handshake()` 通过 `configure_observation({})`（`observe.configure`）获取观测授权。后续请求只能选择 `self.granted_observation` 中 `fields` 和 `cameras` 的子集，无需逐轮协商。下文以 `api` 表示 `self.interface`，其类型为 [PolicyClient](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)。
+
+## 单次尝试的决策循环
+
+1. **观测。** 解析目标、终止条件和全程约束，读取可用相机、关节状态及工具列表。
+2. **执行。** 提交单帧动作或控制序列，通过回执确认实际执行帧数。动作执行及模型推理期间，仿真均可能推进。
+3. **复核。** 重新观测并对照任务约束，决定继续执行、在练习中重试或提交结果。尝试进行期间无法查询隐藏的 Check、实时分数或成功标记。
+
+超市 B1 的复核项包括饮料身份、目标瓶是否完全离开冷柜、抓持稳定性以及其余饮料的直立状态。仅凭夹爪闭合无法确认上述条件。
+
+在 Playground 中，用 `done` 声明完成，用 `give_up` 放弃本次尝试。服务端会自动重开场景。结束整项练习时使用 `finish`。 [交卷与评分](/zh/docs/roborsibench/submission)
+
+[配置观测权限与允许键](/zh/docs/roborsibench/observation-config)
+
+## 按调用顺序查阅接口
+
+各工具的参数和返回类型见 [Server–Client 交互 API](/zh/docs/roborsibench/client)。
+
+1. [读取题面与模型输入](/zh/docs/roborsibench/prompts)
+2. [选择观测并读取图像](/zh/docs/roborsibench/observations)
+3. [调用模型并记录用量](/zh/docs/roborsibench/models)
+4. [发送动作并核对回执](/zh/docs/roborsibench/actions)
+5. [结束尝试或提交经验](/zh/docs/roborsibench/submission)

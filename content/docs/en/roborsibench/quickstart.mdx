@@ -1,0 +1,102 @@
+---
+title: "Run your first policy"
+description: "Create an agent.py without a model, take one action, submit and read the report."
+---
+
+<Callout type="warn">
+**Route every Codex request through the evaluation host.** Use `model.call` for inference or `model.open` and `model.coding` for coding sessions. Launching Codex independently or contacting its upstream API directly bypasses the benchmark’s token meter.
+</Callout>
+
+## Prerequisites
+
+Follow the [installation guide](/en/docs/roboevolve/install) to configure the simulator, evaluation plugin and assets. Run all commands in one Bash session from the **RoboEvolve repository root**.
+
+The minimal example uses GPU 0 and the default Linux Landlock sandbox. It requires neither model credentials nor LeRobot.
+
+## Policy directory
+
+`--policy` accepts a local directory path. For an existing policy, set `policy_dir` to its absolute path, verify the directory requirements below and run the [single-task test](/en/docs/roborsibench/quickstart). Model calls from a custom policy may incur charges.
+
+- The top-level `agent.py` must export a `Policy` class derived from `BasePolicy`. Include required modules, configuration and resources.
+- Keep the output directory outside the policy directory. Exclude symbolic links, caches, credentials and previous runs.
+- The server snapshots the source at startup. Source changes require a new run.
+- The CLI runs locally without uploading results. For reproducibility, include the launch command, configuration and dependency, code and asset versions with the submission.
+
+## Minimal policy
+
+The stages are Playground and Exam. The API returns `"practice"` and `"exam"` respectively in `observation["phase"]`.
+
+The commands create a policy directory under `runs/` and print its path. The example verifies observation delivery, action execution and submission. The expected outcome is a completed evaluation with an unsuccessful task attempt.
+
+```bash
+mkdir -p runs
+policy_dir=$(mktemp -d "$PWD/runs/my-policy.XXXXXX")
+cat > "$policy_dir/agent.py" <<'PY'
+from pathlib import Path
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def decide(self, observation, images):
+        if self.last_result is None and "action" in observation["tools"] and observation.get("qpos"):
+            return {"tool": "action", "args": {"qpos": observation["qpos"], "steps": 1}}
+        if observation["phase"] == "practice":
+            return {"tool": "finish", "args": {"status": "give_up"}}
+        return {"tool": "give_up", "args": {"seed_mode": "same"}}
+
+    async def finalize(self):
+        path = Path("playground-count.txt")
+        count = int(path.read_text()) if path.exists() else 0
+        path.write_text(str(count + 1))
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+echo "$policy_dir"
+```
+
+The policy holds the initial joint positions for one control step and ends the attempt on the next turn.
+
+In the Playground it saves a counter and submits `finish` with `status="give_up"`. In an exam it submits `give_up`. The exam finalization hook overrides the default model review.
+
+## Single-task test
+
+**Test configuration.** `runs/policy-smoke.yml` inherits the supermarket tasks, selects exam seed `2234` and disables recording. The command overwrites an existing file at that path. To preserve a custom configuration, choose another filename and update subsequent commands.
+
+```bash
+mkdir -p runs
+cat > runs/policy-smoke.yml <<'YAML'
+defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
+exam:
+  recording: {enabled: false}
+  exam_seeds: [2234]
+YAML
+```
+
+**Launch command.** Supermarket A1 (`supermarket.A_get_drink`) has no prerequisites and can run without a separate preflight.
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target A1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/smoke-a1"
+```
+
+Each new run requires a previously unused `--output` path. Set `policy_dir` again in a new shell.
+
+To change scenes, update the scene YAML referenced by the test configuration and select a [task key](/en/docs/roborsibench/tasks). The server resolves prerequisites automatically. Preview the plan with `roborsibench plan --config runs/policy-smoke.yml --target A1`.
+
+**Result inspection**
+
+```bash
+roborsibench inspect runs/smoke-a1 --node exam-A1-0
+```
+
+In `runs/smoke-a1/report.json`, `nodes["exam-A1-0"]` contains the node status. Its `rows[0]` entry contains the first seed's result.
+
+| Field | Expected value | Interpretation |
+| --- | --- | --- |
+| Node `status` | `completed` | Evaluation finished normally |
+| `valid` and `used` | `true` and `1` | The host scored the attempt and executed one control frame |
+| `reason` and `success` | `give_up` and `false` | The example deliberately stopped short of solving the task |
+| `score` | May exceed zero | Measures task progress. The `success` field records completion |
+
+[Build a custom interaction loop](/en/docs/roborsibench/interaction) · [Verify experience transfer](/en/docs/roborsibench/inheritance)

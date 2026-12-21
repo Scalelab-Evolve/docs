@@ -1,0 +1,128 @@
+---
+title: Observation permissions and keys
+description: Restrict robot fields and sensor channels for supermarket A1 and verify the keys and image delivered to your policy.
+---
+
+## From permissions to a frame
+
+Each task publishes a set of readable data. The server filters robot fields and sensor keys through `policy.observation` and returns the grant during the handshake. Each read must stay within this grant. Configuration cannot expose hidden task state.
+
+| Decision | Setting or API |
+| --- | --- |
+| Permit robot fields and sensor keys | `policy.observation.fields` and `policy.observation.sensors` |
+| Select default data for each turn | `policy.rollout_observation.fields` and `include` |
+| Inspect the effective grant | `self.granted_observation` and `self.interface.policy_available_keys` |
+| Select views or extra data for one frame | `await self.observe(...)` or `await self.interface.read(...)` |
+
+## Configure supermarket A1
+
+Complete [installation](/en/docs/roboevolve/install) and [preflight](/en/docs/roborsibench/install). Use one Bash session at the RoboEvolve root. The commands write `runs/observe-a1.yml` with the robot description, current joint positions and head RGB. Run the task to verify the grant after checking the plan.
+
+```bash
+mkdir -p runs
+cat > runs/observe-a1.yml <<'YAML'
+defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
+exam:
+  recording: {enabled: false}
+  exam_seeds: [2234]
+policy:
+  observation:
+    fields: [description, qpos]
+    sensors:
+      head_camera: [rgb]
+  rollout_observation:
+    fields: [description, qpos]
+    include: [step_budget, images]
+YAML
+roborsibench plan --config runs/observe-a1.yml --target A1
+```
+
+<Callout type="warn">
+A new `policy.observation` block replaces inherited permissions in full. Setting only `fields` removes sensor access. To request less data each turn while preserving permissions, override only `policy.rollout_observation`.
+</Callout>
+
+## Verify the grant without a model
+
+This policy reads one frame during the A1 exam, prints permissions and attachment details, then submits `give_up`. It makes no model calls and sends no robot actions.
+
+```bash
+probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
+cat > "$probe/agent.py" <<'PY'
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.interface
+        print("GRANT", self.granted_observation, flush=True)
+        print("KEYS", sorted(api.policy_available_keys), flush=True)
+        print("TASK_KEYS", self.task_observation_keys(), flush=True)
+
+        obs, images = await self.observe()
+        print("FRAME", obs["frame"], "QPOS", len(obs["qpos"]),
+              "IMAGES", len(images), flush=True)
+        print("ATTACHMENTS", obs["attachments"], flush=True)
+        await api.call("give_up", {"seed_mode": "same"})
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+
+trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
+roborsibench run --config runs/observe-a1.yml --target A1 \
+  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$trial/eval"
+cat "$trial/eval/exam-A1-0/agent-0.log"
+```
+
+In the reference run, `GRANT` contains `description`, `qpos` and RGB from `head_camera`. The `KEYS` line lists four paths.
+
+```text
+robot/robot/embodiment
+robot/robot/qpos
+sensor/head_camera/rgb
+view/description
+```
+
+`TASK_KEYS []` means no extra task readings are available. `QPOS 16 IMAGES 1` means 16 joint positions and one image. `ATTACHMENTS` reports `rgb`, `png` and `[480, 640, 3]`. Check the grant again when switching tasks.
+
+## Write permission rules
+
+- `fields` accepts `description`, `qpos`, `target_qpos`, `qvel`, `arms`, `chassis` and `kinematics`. Omit it to retain published robot fields. Set `fields: []` to clear this group.
+- Each entry under `sensors` maps a case-sensitive name or pattern to a list of exact keys. Only sensor names support `*` and `?`. Quote patterns starting with an asterisk.
+- Matching patterns contribute a union of keys. An exact name overrides every pattern. An empty list disables that sensor.
+- Camera channels include `rgb`, `depth` and `calibration`. Calibration covers `intrinsic_matrices`, `pos_w` and `quat_w_world` when available. The scanner’s `result` maps to `sensor/scanner/result`.
+
+To use the scanner in A5 and restrict camera access, replace the `sensors` mapping inside `policy.observation` with the following.
+
+```yaml
+sensors:
+  "*_camera": [rgb]
+  head_camera: [rgb, depth, calibration]
+  right_camera: []
+  scanner: [result]
+```
+
+Switch to supermarket A5 and use a fresh output directory. Check `self.task_observation_keys()` for extra task keys. Request the scanner reading in the same frame inside `interact` when the key is available.
+
+```python
+key = "sensor/scanner/result"
+if key in self.task_observation_keys():
+    obs, images = await self.observe(
+        fields=["qpos"], cameras={}, include=["step_budget"], task_keys=[key]
+    )
+    print(obs["task_observations"][key])
+```
+
+## Defaults and troubleshooting
+
+`self.observe()` prefers head RGB and falls back to the first RGB camera. Use `include: [step_budget]` to skip image attachments. For depth or a specific view, [select channels per frame](/en/docs/roborsibench/observations).
+
+| Symptom | What to check |
+| --- | --- |
+| Configuration rejected | Use `policy.observation.sensors`. The loader rejects the old top-level `allowed_observation` and the keys `cameras` and `ref` under `policy.rollout_observation`. |
+| `PERMISSION_DENIED` | Compare the request with the grant. A single unauthorized key rejects the entire batch. |
+| Camera granted but no image | Include `images` and select an authorized RGB or depth channel. Calibration alone returns no pixels. |
+| `exam/frame` missing from `KEYS` | The server checks `exam/` metadata separately. Use `await self.interface.read("exam/frame")`. Only Playground exposes `exam/seed` and `exam/generation`. |
+
+Use this custom configuration for local integration checks. Keep the prescribed configuration for official evaluations.

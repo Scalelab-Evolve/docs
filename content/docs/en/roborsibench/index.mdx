@@ -1,0 +1,27 @@
+---
+title: "RoboRSIBench"
+description: "Evaluate how robot policies learn in the Playground, apply experience to new tasks and decide when to submit."
+---
+
+<Overview lang="en" />
+
+## Evaluation flow
+
+The server expands a task graph and selects a code snapshot and workspace for each node. Zero-shot skips the Playground. Direct runs the target itself in the Playground. Transfer inherits experience from prerequisites. Each exam seed starts independently from its assigned version.
+
+**A policy is the unit of submission.** It selects observations, generates actions, decides when to retry, records experience and declares outcomes.
+
+A policy may combine models, planners, controllers and memory or coordinate multiple agents. During the Playground phase, a policy can update skills, parameters or notes in its workspace while keeping model weights fixed.
+
+**Exam success criteria**
+
+A valid exam attempt counts as a success when both conditions hold.
+
+1. The policy explicitly submits `done` based on public observations.
+2. The terminal scene passes the task evaluator (Check) at submission time.
+
+Reaching the physical goal does not trigger automatic submission.
+
+## First integration
+
+[Install RoboEvolve](/en/docs/roboevolve/install) → [Preflight](/en/docs/roborsibench/install) → [Run supermarket A1](/en/docs/roborsibench/quickstart) → [Verify transfer to B1](/en/docs/roborsibench/inheritance) → [Run a batch](/en/docs/roborsibench/runs)

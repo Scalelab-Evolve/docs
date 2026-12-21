@@ -1,0 +1,64 @@
+---
+title: "读取观测与图像"
+description: "在授权范围内选择字段、相机与附件，按帧引用读取配套数据。"
+---
+
+以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+
+[配置观测权限与允许键](/zh/docs/roborsibench/observation-config)
+
+## 观测和决策
+
+每一轮，`BasePolicy` 调用 `await self.decide(observation, images)`。返回一个含 `tool` 和 `args` 的字典。基类发送请求，下一轮在 `self.last_result` 中提供回执或错误。第一轮该值为 `None`。
+
+| 输入 | 使用方法 |
+| --- | --- |
+| `phase`、`instruction`、`tools` | 读取当前阶段、目标和可用工具。只使用当前公开的工具与观测。 |
+| `joint_names`、`qpos`、`action_types` | 按公开关节顺序构造目标，先确认当前机器人提供哪些控制组、类型和维度。 |
+| `step_budget` | 检查 `limit`、`used`、`remaining`。执行一个控制帧扣一步。读观测和推理期间仿真仍可推进，实际用时仍计入时限。 |
+| `attachments`、`images` | 按相同下标配对，依据 `camera`、`field`、`format` 解码。默认优先读取头部 RGB。可用 `self.granted_observation` 查看授权范围。 |
+
+**位置控制示例。** `predict` 由策略实现，输入为当前观测和按相机名称索引的 RGB 数据，输出为按 `joint_names` 排列的单帧位置目标。该片段仅演示动作生成，完整策略还需实现终止判定。
+
+```python
+async def decide(self, observation, images):
+    rgb = {
+        meta["camera"]: data
+        for meta, data in zip(observation.get("attachments", []), images, strict=True)
+        if meta["field"] == "rgb"
+    }
+    q = await self.predict(observation, rgb)
+    return {"tool": "action", "args": {"qpos": q, "steps": 1}}
+```
+
+## 相机选择与同帧读取
+
+在本地配置中用 `policy.params` 传入自定义参数，通过 `self.policy_config.get("params", {})` 读取。`policy.rollout_observation` 配置默认循环的 `fields` 和 `include`。在 `policy.observation.sensors` 授予相机通道，调用 `self.observe(cameras=...)` 时再选择本帧的视角。配置和策略目录中都不要存放凭据。
+
+`read_view` 优先读取头部相机的 RGB 图像。若该视角不可用，则选择首个可用的 RGB 视角。没有可用图像时仅读取状态。`task_keys` 选择任务额外公开的数据，可从结果的 `task_observations` 中读取。
+
+```python
+async def read_view(self):
+    grant = self.granted_observation
+    rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
+    head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
+    camera = head or next(iter(rgb), None)
+    return await self.observe(
+        fields=[key for key in ("description", "qpos") if key in grant["fields"]],
+        cameras={camera: ["rgb"]} if camera else {},
+        include=["images", "step_budget"],
+        task_keys=self.task_observation_keys(),
+    )
+```
+
+本地 A1 示例收到的附件描述为 `{"camera":"head_camera","field":"rgb","shape":[480,640,3],"format":"png"}`。实际尺寸与相机名由当前任务决定。按 `format` 解码，RGB 的 PNG 可用 `PIL.Image.open(io.BytesIO(data))`，深度的 NPY 可用 `numpy.load(io.BytesIO(data), allow_pickle=False)`。使用相机参数时匹配同一帧、同一相机的 `camera_info`。
+
+| 调用 | 结果与用途 |
+| --- | --- |
+| `obs, images = await self.observe(...)` | 基类通过 `observation.read` 组装一帧，可传 `task_keys`。不传选择参数时使用默认配置 |
+| `obs, media = await api.observe(include=["step_budget"])` | 直接请求 `observe`。需要额外任务键时使用上一行或按键读取 |
+| `budget = await api.read("exam/step_budget")` | 读一个键直接得到值。先从 `api.policy_available_keys` 确认可读范围 |
+| `data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)` | 按键列表一次取得同帧字典及引用，后续用 `await api.read("exam/frame", ref=ref)` 回读该帧 |
+| `packet, blobs = await api.read(keys, encoded=True)` | 保留原始响应和二进制附件，适合自行解码 |
+
+[在交互循环中使用 read_view](/zh/docs/roborsibench/interaction)

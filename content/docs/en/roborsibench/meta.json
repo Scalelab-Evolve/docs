@@ -1,0 +1,33 @@
+{
+  "title": "RoboRSIBench",
+  "description": "Policy evaluation",
+  "root": true,
+  "pages": [
+    "index",
+    "---Evaluation---",
+    "protocols",
+    "tasks",
+    "architecture",
+    "---Integration---",
+    "install",
+    "quickstart",
+    "inheritance",
+    "---Connect a policy---",
+    "policy",
+    "client",
+    "workspace",
+    "prompts",
+    "observation-config",
+    "observations",
+    "actions",
+    "models",
+    "submission",
+    "interaction",
+    "---External services---",
+    "services",
+    "service-setup",
+    "---Operations---",
+    "runs",
+    "troubleshooting"
+  ]
+}

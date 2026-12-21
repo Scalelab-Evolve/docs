@@ -1,0 +1,97 @@
+---
+title: "Example: custom interaction loop"
+description: "Combine prompt loading, camera selection, action receipts and submission in a complete agent.py."
+---
+
+Follow [the single-task tutorial](/en/docs/roborsibench/quickstart) to create `runs/policy-smoke.yml`. Run these commands from the RoboEvolve root. They create a separate policy directory.
+
+The custom `interact` replaces the default loop and bypasses automatic calls to `decide`. The example holds the current joint positions for one control step before declaring `give_up`.
+
+## Create the policy
+
+```bash
+mkdir -p runs
+loop_dir=$(mktemp -d "$PWD/runs/loop-policy.XXXXXX")
+cat > "$loop_dir/agent.py" <<'PY'
+from pathlib import Path
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def read_view(self):
+        grant = self.granted_observation
+        rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
+        head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
+        camera = head or next(iter(rgb), None)
+        return await self.observe(
+            fields=[key for key in ("description", "qpos") if key in grant["fields"]],
+            cameras={camera: ["rgb"]} if camera else {},
+            include=["images", "step_budget"],
+            task_keys=self.task_observation_keys(),
+        )
+
+    async def build_inputs(self, observation):
+        api = self.interface
+        docs = api.load_platform_prompts()
+        info = await api.task_info()
+        manifest, references = await api.call("resource.images")
+        messages = self.prompt_adapter.messages(
+            observation, purpose="decision", previous_result=self.last_result
+        )
+        return docs, info, messages, manifest, references
+
+    async def interact(self):
+        from uuid import uuid4
+
+        api = self.interface
+        obs, images = await self.read_view()
+        docs, info, messages, manifest, refs = await self.build_inputs(obs)
+        print(list(docs), info["instruction"], len(images), len(refs))
+        if "action" in obs["tools"] and obs.get("qpos") and obs["step_budget"]["remaining"]:
+            req = uuid4().hex
+            receipt, _ = await api.action(
+                qpos=obs["qpos"], steps=1, request_id=req, read_keys=["exam/frame"]
+            )
+            frame = await api.read("exam/frame", ref=receipt["observation_ref"])
+            print(receipt["executed_steps"], frame, (await api.request_status(req))["status"])
+
+        if obs["phase"] == "practice":
+            settled, _ = await api.call(
+                "give_up", {"seed_mode": "same", "include_settled_attempt": True}
+            )
+            print(settled)
+            await self.submit({"status": "give_up", "generation": settled["generation"]})
+            return
+
+        reply, _ = await api.call("give_up", {"seed_mode": "same"})
+        print(reply)
+
+    async def finalize(self):
+        path = Path("playground-count.txt")
+        count = int(path.read_text()) if path.exists() else 0
+        path.write_text(str(count + 1))
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+echo "$loop_dir"
+```
+
+## Run and verify
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target A1 \
+  --policy "$loop_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/loop-a1"
+roborsibench inspect runs/loop-a1 --node exam-A1-0
+```
+
+**Playground-only run.** Copy the configuration from [the single-task tutorial](/en/docs/roborsibench/quickstart) to `runs/playground-a1.yml`. Add `practice_only: true` under `exam` at the same level as `recording`. For A1, set `--config` to the new file and specify a new `--output` directory.
+
+**Sample A1 responses**
+
+| Phase | Response | Interpretation |
+| --- | --- | --- |
+| Playground | `{"generation":0,"seed":100,"score":10.0}` | A new attempt has started. `generation` identifies the settled attempt, generation 0 |
+| Exam | `{"submitted":true}` | The declaration was accepted. The report for this run recorded `score=10.0` and `success=false` |
+
+Scores depend on the scene. The values illustrate the response format.

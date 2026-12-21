@@ -1,0 +1,70 @@
+---
+title: "Observations and images"
+description: "Select fields, cameras and attachments and keep reads aligned to one frame."
+---
+
+In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+
+[Configure observation permissions and keys](/en/docs/roborsibench/observation-config)
+
+## Observations and decisions
+
+On each turn, `BasePolicy` calls `await self.decide(observation, images)`. Return a dictionary with `tool` and `args`. The base class sends the request. The next turn receives the reply or error through `self.last_result`, initially `None`.
+
+| Input | How to use it |
+| --- | --- |
+| `phase`, `instruction`, `tools` | Read the current phase, goal and available tools. Use only the advertised tools and public observations. |
+| `joint_names`, `qpos`, `action_types` | Construct targets in the advertised joint order. Check available control groups, action types and widths for this robot. |
+| `step_budget` | Check `limit`, `used` and `remaining`. Each executed control frame costs one step. Simulation can advance during observation and inference. Both count toward the wall time limit. |
+| `attachments`, `images` | Pair them by index and decode by `camera`, `field` and `format`. The default request prefers head-camera RGB. Check `self.granted_observation` for permissions. |
+
+**Position control example.** The policy implements `predict` to accept the current observation and RGB data indexed by camera name and return a single position target in `joint_names` order.
+
+The snippet covers action generation only. A complete policy also implements termination logic.
+
+```python
+async def decide(self, observation, images):
+    rgb = {
+        meta["camera"]: data
+        for meta, data in zip(observation.get("attachments", []), images, strict=True)
+        if meta["field"] == "rgb"
+    }
+    q = await self.predict(observation, rgb)
+    return {"tool": "action", "args": {"qpos": q, "steps": 1}}
+```
+
+## Camera selection and same-frame reads
+
+Set custom parameters under `policy.params` in a local configuration and read them via `self.policy_config.get("params", {})`. Use `policy.rollout_observation` for the default `fields` and `include`. Grant camera channels in `policy.observation.sensors` and select views per frame with `self.observe(cameras=...)`. Keep credentials outside the configuration and policy directory.
+
+In a custom loop, select views as needed. This helper prefers the head camera and falls back to the first available RGB view.
+
+If no view is available it still reads state. Use `task_keys` for additional authorized data returned in `task_observations`.
+
+```python
+async def read_view(self):
+    grant = self.granted_observation
+    rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
+    head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
+    camera = head or next(iter(rgb), None)
+    return await self.observe(
+        fields=[key for key in ("description", "qpos") if key in grant["fields"]],
+        cameras={camera: ["rgb"]} if camera else {},
+        include=["images", "step_budget"],
+        task_keys=self.task_observation_keys(),
+    )
+```
+
+One local A1 run returned `{"camera":"head_camera","field":"rgb","shape":[480,640,3],"format":"png"}` as an attachment descriptor. Camera names and dimensions depend on the task.
+
+Decode by `format`, using `PIL.Image.open(io.BytesIO(data))` for RGB PNGs or `numpy.load(io.BytesIO(data), allow_pickle=False)` for depth NPYs. Match `camera_info` to the same camera and frame when using calibration.
+
+| Call | Result and use |
+| --- | --- |
+| `obs, images = await self.observe(...)` | The base class assembles one frame via `observation.read` and accepts `task_keys`. Omit selection arguments for the default configuration |
+| `obs, media = await api.observe(include=["step_budget"])` | Calls `observe` directly. For extra task keys use the previous method or read by key |
+| `budget = await api.read("exam/step_budget")` | A single key returns its value. Check `api.policy_available_keys` first |
+| `data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)` | A key list yields a same-frame dictionary and a reference. Read that frame again with `await api.read("exam/frame", ref=ref)` |
+| `packet, blobs = await api.read(keys, encoded=True)` | Keep the original packet and binary attachments for custom decoding |
+
+[Use read_view in the interaction loop](/en/docs/roborsibench/interaction)

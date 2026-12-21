@@ -1,0 +1,42 @@
+---
+title: "服务与端口管理"
+description: "由操作者在独立 Python 环境中启动推理进程。策略从沙盒发起请求，评测服务端不代启动。"
+---
+
+**使用 Codex 时必须通过评测宿主发起请求。** 绕过宿主的调用无法计入 Codex token 消耗。 [查看模型调用与计量](/zh/docs/roborsibench/models)
+
+额外的模型服务由操作者独立启动和停止。以 SAM 为例，启动脚本与策略共用策略目录中的 `ports.json`。操作者须在启动评测前完成端口配置、服务启动和健康检查。评测期间，策略直接向 SAM 发送推理请求。
+
+<Diagram lang="zh" title="外部推理服务的启动与调用" chart={`
+sequenceDiagram
+    participant U as 操作者
+    participant G as 外部 SAM 服务
+    participant S as Exam Server
+    participant P as Policy
+    U->>U: 在 Policy 目录填写 ports.json
+    U->>G: 手动启动脚本，传入 ports.json
+    G->>G: 读取端口并加载权重
+    U->>G: 检查服务就绪状态
+    G-->>U: ready
+    U->>S: 运行评测
+    S->>P: 启动 Client，加载策略快照
+    P->>P: 从源码目录读取 ports.json
+    P->>G: 发送当前图像
+    G-->>P: 推理结果
+    P->>S: 执行动作或交卷
+    S-->>U: 输出报告
+    U->>G: 所有使用者结束后手动停止
+`} />
+
+| 组件 | 职责 |
+| --- | --- |
+| 操作者 | 在提交策略前配置端口，选择显卡、Python 环境和权重，启动脚本并检查服务，评测后回收进程 |
+| 外部服务 | 按配置监听，独立持有模型与 CUDA 上下文，处理推理请求。跨种子只复用权重，不传递上个种子的观测或计划 |
+| Policy | 用 `Path(__file__).with_name("ports.json")` 读取端口配置，按服务协议发送请求、处理超时并记录模型用量 |
+| Exam Server | 启动和回收 Client，执行仿真、计量和评分。不会为策略启动、重启或关闭外部服务 |
+
+`policy.cuda` 仅控制策略进程的直接 GPU 访问权限。外部服务使用的设备由服务启动脚本指定，因此即使 SAM 使用 GPU，策略仍可配置 `policy.cuda: false`。外部推理使用独立的 HTTP 接口，`model.open` 和 `model.coding` 用于内置编程会话。完整操作步骤见[外部模型服务配置与启动](/zh/docs/roborsibench/service-setup)。
+
+## 端口变更与恢复
+
+同一轮评测应保持 `ports.json` 不变。变更端口后，重启服务并从新输出目录启动评测。恢复旧评测时，服务仍需监听旧快照中的端口。

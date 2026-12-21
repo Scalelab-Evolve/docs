@@ -1,0 +1,46 @@
+---
+title: "动作、回执与错误"
+description: "区分策略工具和原生请求，用 request_id 和帧引用确认动作执行结果。"
+---
+
+以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+
+## 动作与回执
+
+单帧关节目标使用 `{"tool": "action", "args": {"qpos": q, "steps": 1}}`。`q` 是按 `joint_names` 排列的数值列表，旋转关节用弧度，移动关节用米。部分关节控制可传同形布尔 `valid_mask`。一段轨迹可用 `[T, D]` 的目标数组，长度决定动作步数。
+
+原生控制组通过 `args.groups` 提交，与顶层 `args.qpos` 二选一。仅在任务开放移动底盘时使用 `chassis/twist`，速度单位为米每秒和弧度每秒。速度目标可能持续生效，停车时显式发送零速度。
+
+```json
+{"tool":"action","args":{"groups":{"chassis":{"action_type":"twist","values":[0,0]}},"steps":1}}
+```
+
+| 名称 | 参数和使用条件 |
+| --- | --- |
+| `move_ee` | 仅当 `decide` 收到的 `tools` 包含它时可返回。`arm` 选机械臂，`pose` 是环境坐标系中的绝对位姿 `[x,y,z,w,qx,qy,qz]`，位置用米，`gripper` 从 0 闭合到 1 张开，可指定 `steps`。[适配器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/adapter.py)将它转换为 `action`。直接调用 `api.call` 时使用原生工具 |
+| `navigation.map` | 传 `{}` 获取已探索区域的元数据和地图 PNG。默认循环将地图附件保存在 `self.navigation_images`，与实况相机图分开 |
+| `navigation.velocity` | 传 `vx`、`wz` 和正整数 `steps`。按车体坐标系直行时令 `wz=0`，原地转向时令 `vx=0`。检查 `velocity_limits`，停车后再次观察 |
+| `await api.call(tool, args)` | 返回 `(result, media)`。`result` 的类型取决于工具，练习结算默认返回数值型进度分 |
+
+## 动作回执字段
+
+| 字段 | 含义 |
+| --- | --- |
+| `requested_steps`、`admitted_steps`、`executed_steps` | 请求步数、预算允许的步数和实际执行步数 |
+| `budget_before`、`budget_after` | 执行前后的动作预算 |
+| `start_frame`、`end_frame` | 动作开始帧和结束帧 |
+| `observation_ref` | 动作结束时的观测引用，可用于回读该帧 |
+
+请求参数 `read_keys` 指定动作结束时附带返回的观测项。推理期间仿真可能继续推进，后续决策应基于有效观测。
+
+## 工具错误处理
+
+默认循环将工具错误写入 `self.last_result`。自定义循环可从 `plugin.RoboRSIBench.core.interface.wire` 导入 `ToolError`，根据 `exc.reply["code"]` 处理异常。
+
+| 错误码或状态 | 处理方式 |
+| --- | --- |
+| `PERMISSION_DENIED` | 对照当前阶段、授权键和相机，缩小请求范围 |
+| `FRAME_EXPIRED` | 重新取帧并核对目标，放弃过期引用 |
+| `STEP_LIMIT` | 部分动作可能已执行。核对回执，等待收尾通知，避免重发 |
+| `SCENE_READ_ONLY` | 场景已冻结，只复核证据并作声明 |
+| 动作已发送但未收到确定结果 | 保留原 `request_id`，通过 `await api.request_status(req)`（`request.status`）查询。结果不明时先观察现场，避免重复执行 |

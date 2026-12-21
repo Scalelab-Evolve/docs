@@ -1,0 +1,36 @@
+---
+title: "故障排查与恢复"
+description: "根据运行阶段检查日志、判断失败原因，并沿用原策略快照恢复中断的任务。"
+---
+
+## 检查单任务报告
+
+```bash
+roborsibench inspect runs/smoke-a1
+roborsibench inspect runs/smoke-a1 --node exam-A1-0
+```
+
+以上路径来自[单任务教程](/zh/docs/roborsibench/quickstart)。其他运行请从相应的 `plan.json` 中选择节点名。
+
+## 故障排查
+
+| 现象 | 检查项 |
+| --- | --- |
+| 节点未完成或未计分 | 检查 `report.json` 中节点的 `pending_seeds`、`error` 及各结果行的 `reason`。`pending_retest` 表示结果尚未有效计分 |
+| 策略或仿真异常退出 | 根据 `attempt_directory` 定位 `agent-0.log`、`runner-0.jsonl` 和 `runtime.log` |
+| 正式运行时无法导入 `lerobot` | 检查录制环境和 `EVOLVE_LEROBOT_PYTHON`。预检阶段不会启动录制器 |
+
+以下命令输出指定节点的事件记录。
+
+```bash
+roborsibench inspect runs/smoke-a1 --node exam-A1-0 --events
+```
+
+## 中断恢复
+
+`resume` 仅适用于已中断的评测。恢复时须使用原输出目录，服务端将沿用原策略快照。
+
+```bash
+roborsibench resume --output "$PWD/runs/smoke-a1" \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh"
+```

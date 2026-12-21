@@ -1,0 +1,36 @@
+---
+title: "Troubleshooting"
+description: "Locate failures by stage and resume from the original policy snapshot."
+---
+
+## Inspect a single-task report
+
+```bash
+roborsibench inspect runs/smoke-a1
+roborsibench inspect runs/smoke-a1 --node exam-A1-0
+```
+
+The paths follow [the A1 tutorial](/en/docs/roborsibench/quickstart) Other runs list their node names in `plan.json`.
+
+## Troubleshooting
+
+| Symptom | Diagnostic steps |
+| --- | --- |
+| Incomplete or unscored node | Check the node's `pending_seeds` and `error` in `report.json` and each row's `reason`. A `pending_retest` row has no valid score yet |
+| Unexpected policy or simulation exit | Locate `agent-0.log`, `runner-0.jsonl` and `runtime.log` under `attempt_directory` |
+| Failure to import `lerobot` during evaluation | Verify the recording environment and `EVOLVE_LEROBOT_PYTHON`. Preflight skips the recorder |
+
+The following command lists events for the specified node.
+
+```bash
+roborsibench inspect runs/smoke-a1 --node exam-A1-0 --events
+```
+
+## Resuming an interrupted run
+
+Use `resume` with the original output directory only after an interruption. The server reuses the original policy snapshot.
+
+```bash
+roborsibench resume --output "$PWD/runs/smoke-a1" \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh"
+```

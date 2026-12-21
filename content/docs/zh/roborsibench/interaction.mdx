@@ -1,0 +1,97 @@
+---
+title: "实例：自定义交互循环"
+description: "在完整的 agent.py 中整合提示词、相机读取、动作回执和交卷。"
+---
+
+先按[单任务教程](/zh/docs/roborsibench/quickstart)创建 `runs/policy-smoke.yml`。以下命令在主仓根目录执行，另建策略目录，保留原来的最小示例。
+
+自定义 `interact` 替代默认决策循环，基类不再自动调用 `decide`。示例在保持当前关节位置一个控制步后提交放弃声明。
+
+## 创建策略
+
+```bash
+mkdir -p runs
+loop_dir=$(mktemp -d "$PWD/runs/loop-policy.XXXXXX")
+cat > "$loop_dir/agent.py" <<'PY'
+from pathlib import Path
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def read_view(self):
+        grant = self.granted_observation
+        rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
+        head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
+        camera = head or next(iter(rgb), None)
+        return await self.observe(
+            fields=[key for key in ("description", "qpos") if key in grant["fields"]],
+            cameras={camera: ["rgb"]} if camera else {},
+            include=["images", "step_budget"],
+            task_keys=self.task_observation_keys(),
+        )
+
+    async def build_inputs(self, observation):
+        api = self.interface
+        docs = api.load_platform_prompts()
+        info = await api.task_info()
+        manifest, references = await api.call("resource.images")
+        messages = self.prompt_adapter.messages(
+            observation, purpose="decision", previous_result=self.last_result
+        )
+        return docs, info, messages, manifest, references
+
+    async def interact(self):
+        from uuid import uuid4
+
+        api = self.interface
+        obs, images = await self.read_view()
+        docs, info, messages, manifest, refs = await self.build_inputs(obs)
+        print(list(docs), info["instruction"], len(images), len(refs))
+        if "action" in obs["tools"] and obs.get("qpos") and obs["step_budget"]["remaining"]:
+            req = uuid4().hex
+            receipt, _ = await api.action(
+                qpos=obs["qpos"], steps=1, request_id=req, read_keys=["exam/frame"]
+            )
+            frame = await api.read("exam/frame", ref=receipt["observation_ref"])
+            print(receipt["executed_steps"], frame, (await api.request_status(req))["status"])
+
+        if obs["phase"] == "practice":
+            settled, _ = await api.call(
+                "give_up", {"seed_mode": "same", "include_settled_attempt": True}
+            )
+            print(settled)
+            await self.submit({"status": "give_up", "generation": settled["generation"]})
+            return
+
+        reply, _ = await api.call("give_up", {"seed_mode": "same"})
+        print(reply)
+
+    async def finalize(self):
+        path = Path("playground-count.txt")
+        count = int(path.read_text()) if path.exists() else 0
+        path.write_text(str(count + 1))
+
+    async def on_exam_finalizing(self, notice):
+        await self.interface.call("give_up", {"seed_mode": "same"})
+PY
+echo "$loop_dir"
+```
+
+## 运行与检查
+
+```bash
+roborsibench run --config runs/policy-smoke.yml --target A1 \
+  --policy "$loop_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/loop-a1"
+roborsibench inspect runs/loop-a1 --node exam-A1-0
+```
+
+**仅运行练习阶段。** 将[单任务教程](/zh/docs/roborsibench/quickstart)的配置复制为 `runs/playground-a1.yml`。在 `exam` 下添加与 `recording` 同级的 `practice_only: true`。运行 A1 时将 `--config` 指向新文件，并指定新的 `--output` 目录。
+
+**A1 返回值示例**
+
+| 阶段 | 返回值 | 含义 |
+| --- | --- | --- |
+| 练习 | `{"generation":0,"seed":100,"score":10.0}` | 场景已重置。`generation` 标识刚结算的第 0 次尝试 |
+| 盲考 | `{"submitted":true}` | 声明已接收。该次报告记录了 `score=10.0` 和 `success=false` |
+
+进度分随场景变化，以上数值仅用于说明返回格式。

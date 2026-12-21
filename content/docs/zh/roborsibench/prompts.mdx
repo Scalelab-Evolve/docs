@@ -1,0 +1,73 @@
+---
+title: "平台提示词与模型输入"
+description: "读取任务指令、约束与参考图，组合策略消息并区分内置角色。"
+---
+
+以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+
+## 提示词文件与任务约束
+
+宿主根据场景、机器人、传感器和评测阶段渲染[平台模板](https://github.com/Scalelab-Evolve/RoboRSIBench/tree/main/config/prompts/platform)，生成以下五份文件。预览命令使用示例配置，运行时以工作区内的文件为准。
+
+```bash
+python plugin/RoboRSIBench/core/prompts/compose.py plugin/RoboRSIBench/config/prompts/examples/supermarket.json
+```
+
+| 文件 | 内容 |
+| --- | --- |
+| `protocol.md` | 当前阶段、预算、证据使用范围和提交规则 |
+| `environments.md` | 场景区域、设备和外观相似的物体 |
+| `embodiments.md` | 机器人型号、关节顺序、单位、控制周期、坐标系和控制组维度 |
+| `sensors.md` | 可用相机、传感器数据类型和获准读取的观测键 |
+| `instruction.md` | 目标物、终止条件、全程约束和参考资源的相对路径 |
+
+**超市 A1 的 `instruction.md` 节选**
+
+> Take a bottle of HOPPERS ROCK IPA from the middle shelf of the freezer and hold it fully clear of the cabinet. Keep the bottle upright throughout and leave the other drinks upright on their shelves.
+
+| 约束类型 | 判定依据 |
+| --- | --- |
+| 目标识别 | 指定商品名及所在货架层级 |
+| 终止条件 | 瓶身完全离开冷柜，机器人仍持有目标瓶 |
+| 全程约束 | 目标瓶始终直立，其他饮料在各自的货架上保持直立 |
+
+全程约束需要过程证据。策略可在每轮观测后更新约束检查记录，供后续决策和最终复核使用。
+
+## 模型输入构造
+
+`Policy.build_inputs` 整理任务材料、观测和上次工具回执，不发送模型请求。可在 `decide` 中通过 `await self.build_inputs(observation)` 调用。
+
+```python
+async def build_inputs(self, observation):
+    api = self.interface
+    docs = api.load_platform_prompts()
+    info = await api.task_info()
+    manifest, references = await api.call("resource.images")
+    messages = self.prompt_adapter.messages(
+        observation, purpose="decision", previous_result=self.last_result
+    )
+    return docs, info, messages, manifest, references
+```
+
+- `api.load_platform_prompts()` 同步返回按文件名索引的五份文本。`await api.task_info()` 对应 `task.info`，返回当前 `instruction`、`resources`、`policy_available_keys` 等信息。
+- `resource.images` 返回参考图清单和二进制附件。按顺序配对 `manifest["images"]` 与 `references`。没有参考图时列表为空。实况图来自本轮 `images`，按 `observation["attachments"]` 配对。向多模态模型分别标注题目参考图和现场图。
+- `observation["prompts"]` 含平台给出的 `system`、`task` 等文本。默认决策视图还会加入 `decision` 提示。`messages` 生成两条文本消息。`system` 说明规则和工具，`user` 的 JSON 包含题面、当前观测和传入的上一次结果。图像通过模型的图像通道单独传输。
+- 需要分工时可用 `purpose="role", role_instructions="..."` 指定子角色，例如让复核者逐项列出证据和未知项。`purpose="finalize"` 仅在练习收尾时可用。可查看[消息组装](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.py)和[策略提示词](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.yml)。
+- 用 `generation` 区分尝试。同一代可缓存题面和参考图。重置后丢弃旧帧引用、目标位置和计划，重新加载题面、资源和观测。同一 `seed` 也可能对应不同的 `generation`。
+
+## 内置策略的角色提示词
+
+[内置策略](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py)通过[四组角色提示词](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/stages.yml)分别实现练习规划、练习执行、考试规划和考试执行。以下角色划分和文件名属于示例实现。自定义策略可采用其他学习方法和存储格式。
+
+| 阶段 | 提示词与输入 | 输出和去向 |
+| --- | --- | --- |
+| 练习提出方法 | `practice.propose` 读取当前观测、已评分的方法和笔记 | 提出一个包含观察线索、动作和验证方式的短方案。模型返回文本 `FINISH` 时，策略将它转换为 `finish` 工具调用 |
+| 练习执行 | `practice.act` 读取方案、最新观测、上次回执和笔记 | 每轮选择一个工具。可选的 `notes` 写入 `practice-notes.txt`。结算后，`on_tool_result` 把 `procedure`、`closed_by`、`score` 追加到 `experience.json`，清空当前方案，回到提出方法这一步 |
+| 考试规划 | `exam.plan` 读取本种子的第一帧、继承的方法和笔记 | 选择适用经验并调整方案。没有适用经验时，直接根据当前观测制定计划 |
+| 考试执行 | `exam.act` 使用计划、笔记、当前观测和上次回执 | 每轮返回一个 `{"tool": "...", "args": {}}`。根据证据调整动作，最终声明 `done` 或 `give_up` |
+
+**复核角色提示词示例**
+
+> 对照题面逐项检查目标身份、结束状态和全程约束。每项列出可见证据和仍不确定之处。若证据不足，说明下一次观察需要确认什么。
+
+复核结果供策略决策使用。策略负责选择已开放的工具，并在判定任务完成后发出 `done`。最终判定由宿主独立执行 Check。

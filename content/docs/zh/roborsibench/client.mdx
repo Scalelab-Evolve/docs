@@ -1,0 +1,49 @@
+---
+title: Server–Client 交互 API
+description: 在 Policy 中通过 self.interface 发送请求，区分工具结果、二进制附件与异步事件。
+---
+
+## 请求与返回值
+
+客户端完成握手后，`api = self.interface` 指向当前节点的 `PolicyClient`。默认循环会执行 `decide` 返回的工具。覆盖 `interact` 时，由策略负责等待回执、处理重试并结束当前阶段。两条路径共用服务端的动作预算。
+
+```python
+api = self.interface
+info = await api.task_info()
+manifest, images = await api.call("resource.images")
+print(api.phase, info["instruction"], len(images))
+```
+
+`await api.call(tool, args=None, *, images=(), request_id=None)` 返回 `(result, media)`。`result` 是服务端的结构化结果，`media` 是与结果配套的二进制附件。部分封装方法会拆包或解码。下表中的异步方法都需要 `await`。
+
+| 客户端方法 | 服务端工具 | 返回值 |
+| --- | --- | --- |
+| `configure_observation({})` | `observe.configure` | 观测授权。更新 `phase`、`robot` 和可读键，基类握手时已调用 |
+| `task_info()` | `task.info` | 任务指令、资源和授权键 |
+| `observe(fields=…, cameras=…, include=…)` | `observe` | 观测与附件 |
+| `read(keys, ref=…)` | `observation.read` | 单键返回值，多键返回同一帧的字典 |
+| `action(qpos=…, steps=…, request_id=…)` | `action` | 动作回执与附件。使用原生控制组时传 `groups`，省略 `qpos` 和 `valid_mask` |
+| `request_status(req)` | `request.status` | 查询原请求的状态，不重复执行 |
+| `record("verification", details)` | `policy.record` | 复核记录的回执，评分仍以最终 Check 为准 |
+
+`api.load_platform_prompts()` 同步读取工作区的[五份提示词](/zh/docs/roborsibench/prompts)。独立 SAM 服务使用[单独的 HTTP 端口](/zh/docs/roborsibench/services)，服务的启动和停止由操作者管理。
+
+## 关联请求与观测帧
+
+`request_id` 关联一次请求及其回执。`observation_ref` 指向某一帧。用前者查询动作是否执行，用后者核对当时的观测。以下代码在 `exam/frame` 和 `exam/step_budget` 均已授权时执行。
+
+```python
+data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)
+same_frame = await api.read("exam/frame", ref=ref)
+assert same_frame == data["exam/frame"]
+```
+
+同一客户端不能同时挂起两个同 ID 的请求。省略 `request_id` 时客户端生成唯一 ID。对可能改变场景的动作，建议在发送前自行分配并保留 ID，见[自定义交互循环](/zh/docs/roborsibench/interaction)。
+
+## 错误和收尾事件
+
+服务端拒绝请求时，`api.call` 抛出 `ToolError`。按 `exc.reply["code"]` [处理错误](/zh/docs/roborsibench/actions)。断线时，`RequestDisconnected.reply["execution_state"]` 为 `not_executed` 或 `unknown`。若执行结果不确定，应先核对回执和场景。
+
+`finalizing` 是服务端主动发送的事件。基类会取消 `interact`，再执行相应的[收尾回调](/zh/docs/roborsibench/submission)。自定义循环应允许取消传播，避免继续发送动作。
+
+[PolicyClient 实现](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)

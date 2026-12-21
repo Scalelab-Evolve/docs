@@ -1,0 +1,37 @@
+---
+title: "Sandbox and workspace"
+description: "Separate the read-only policy snapshot from writable experience and decide what to persist."
+---
+
+**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing `agent.py`. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
+
+The policy's working directory, `Path.cwd()`, is the writable workspace. The prefix `@<workspace>/` in prompts denotes a path relative to this directory. The host assigns the physical paths at runtime. The following tree shows the logical layout.
+
+```text
+code/
+  agent.py
+workspace/
+  prompts/
+    protocol.md
+    environments.md
+    embodiments.md
+    sensors.md
+    instruction.md
+  resources/
+  playground-count.txt
+```
+
+| Location | Access and purpose | Lifetime |
+| --- | --- | --- |
+| `Path(__file__).resolve().parent` | Read-only modules, parameters and resources submitted with the policy | Fixed for the run, including resumes |
+| `Path("prompts")` and `Path("resources")` | Read host-provided documents and resources again at the start of each attempt | Refreshed for the current task and excluded from experience versions |
+| Workspace files such as `Path("playground-count.txt")` | Read and write notes, skill scripts and parameters | Preserved across Playground retries and passed along the `source` chain after submission |
+| Process variables and temporary directories | Transient images, plans and caches | Local to the current process and unsuitable for cross-node transfer |
+
+**Experience persistence.** The `finalize()` method in [the single-task tutorial](/en/docs/roborsibench/quickstart) writes a counter to the workspace. A downstream node can check for the file and read it with `Path("playground-count.txt").read_text()` before its first decision.
+
+The same mechanism supports skill parameters, preconditions and verification results. Save important changes promptly to prevent data loss on interruption.
+
+**Data access.** The policy may use only current task materials, authorized observations and permitted experience. Hidden poses, evaluator code, expert trajectories and records from other runs are excluded.
+
+[Inspect inherited files](/en/docs/roborsibench/inheritance)

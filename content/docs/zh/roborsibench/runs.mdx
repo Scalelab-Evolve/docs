@@ -1,0 +1,59 @@
+---
+title: "批量启动评测"
+description: "配置录制环境，按协议、场景或目标运行，并定位每组结果。"
+---
+
+**使用 Codex 时必须通过评测宿主发起请求。** 绕过宿主的调用无法计入 Codex token 消耗。 [查看模型调用与计量](/zh/docs/roborsibench/models)
+
+<Callout type="warn">
+本页的 `--protocol` 命令适用于支持批量评测的候选版本。请先运行 `roborsibench plan --help`。如果没有 `--protocol` 选项，请使用[单场景配置](/zh/docs/roborsibench/tasks)。基础配置和三种协议的任务图可能不同。
+</Callout>
+
+启动前，将 `policy_dir` 设为[策略目录](/zh/docs/roborsibench/quickstart)的绝对路径。在 RoboEvolve 主仓根目录的同一终端内执行以下命令。
+
+## 录制环境与启动命令
+
+正式评测使用发布配置，保留指定的种子、预算和录制设置。默认超市配置包含考试种子 `2234` 和 `2235`。录制依赖独立的 LeRobot 环境。首次安装时在主仓根目录执行以下命令。已有兼容环境时，将 `EVOLVE_LEROBOT_PYTHON` 指向对应的 Python 解释器。
+
+```bash
+python -m venv .cache/lerobot-env
+.cache/lerobot-env/bin/python -m pip install -e '.[datasets-lerobot]'
+export EVOLVE_LEROBOT_PYTHON="$PWD/.cache/lerobot-env/bin/python"
+```
+
+```bash
+roborsibench run --config plugin/RoboRSIBench/config/supermarket.yml --target A1 \
+  --policy "$policy_dir" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/recorded-a1"
+```
+
+## 按协议批量启动
+
+`--protocol` 选择内置协议和场景配置。`all` 按 Zero-shot、Direct、Transfer 的顺序依次运行三个协议，每个协议依次运行超市、厨房和实验室。九组评测各自创建独立的策略快照、工作区和报告。评测期间应保持策略源码和配置不变。使用外部模型服务时，须在启动评测前[手动启动服务](/zh/docs/roborsibench/service-setup)。
+
+**计划预览。** 以下命令只解析配置和生成任务图，不启动仿真或模型。
+
+```bash
+roborsibench plan --protocol all --include-task-graph
+```
+
+**启动全部协议。** 在主仓根目录执行。`policy_dir` 指向[单任务教程](/zh/docs/roborsibench/quickstart)指定的策略目录。运行前须完成录制环境配置，确认三个场景的资产和运行依赖可用。正式运行使用默认种子和预算。使用付费模型的策略会产生费用。
+
+```bash
+roborsibench run --protocol all --policy "$policy_dir" \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/all-protocols"
+```
+
+| 运行范围 | 参数 |
+| --- | --- |
+| 单个协议，全部场景 | 将 `all` 替换为 `zero-shot`、`direct` 或 `transfer` |
+| 单个场景 | 添加 `--scene supermarket`、`--scene kitchen` 或 `--scene lab` |
+| 指定考试目标 | 在 `--scene` 后添加 `--target B1`。Transfer 要求目标具有前置任务，调度器会展开依赖 |
+| 仅预检场景 | 将 `run` 替换为 `preflight`，移除 `--policy "$policy_dir"`，使用独立输出目录 |
+
+每次启动使用新的输出目录。`--protocol` 与 `--config`、`--from-preflight` 分开使用。未指定 `--protocol` 时沿用单场景配置的调度规则。`practice_only` 仅生成练习节点，不能用于执行 Direct 的考试阶段。
+
+**结果与恢复。** 每组评测的输出位于 `<输出目录>/<协议>/<场景>/`。`plan.json` 记录节点及输入版本，`report.json` 中的 `exam_scoring` 记录盲考结果。`inspect` 和 `resume` 接收具体场景目录，例如 `runs/all-protocols/direct/kitchen`。中断后，`resume` 只恢复该组评测，尚未启动的组可通过 `--protocol` 和 `--scene` 单独启动。
+
+[排查运行错误并恢复评测](/zh/docs/roborsibench/troubleshooting)

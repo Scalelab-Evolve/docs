@@ -1,0 +1,46 @@
+---
+title: "Services and ports"
+description: "Manage inference in a separate Python process. The sandboxed policy sends requests. The evaluation server does not start the service."
+---
+
+**All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host. [Model calls and usage](/en/docs/roborsibench/models)
+
+The operator manages the lifecycle of external model services. In the SAM example, the service script and policy share `ports.json` in the policy directory.
+
+Port configuration, service startup and the health check precede evaluation. During evaluation the policy sends inference requests directly to SAM.
+
+<Diagram lang="en" title="Starting and calling an external service" chart={`
+sequenceDiagram
+    participant U as Operator
+    participant G as External SAM service
+    participant S as Exam Server
+    participant P as Policy
+    U->>U: Set ports.json in the policy directory
+    U->>G: Start script manually with ports.json
+    G->>G: Read port and load weights
+    U->>G: Check readiness
+    G-->>U: ready
+    U->>S: Run evaluation
+    S->>P: Start client with policy snapshot
+    P->>P: Read ports.json beside agent.py
+    P->>G: Send live image
+    G-->>P: Inference result
+    P->>S: Act or submit
+    S-->>U: Produce report
+    U->>G: Stop manually after all users finish
+`} />
+
+| Component | Responsibility |
+| --- | --- |
+| Operator | Configure ports before submission, choose the GPU, Python environment and weights, launch the script, check readiness and stop the process after evaluation |
+| External service | Listen on the configured port, own model weights and CUDA context, and process inference requests. Across seeds reuse weights only and discard past observations and plans |
+| Policy | Read the submitted port configuration via `Path(__file__).with_name("ports.json")`. Send requests using the service protocol, handle timeouts, meter requests and act on results |
+| Exam Server | Launch and reap clients, simulate, account and score. It does not launch, restart or stop external services for the policy |
+
+`policy.cuda` controls direct GPU access by the policy process. The service script selects its own device, so the policy may use `policy.cuda: false` when SAM runs on a GPU.
+
+External inference uses a separate HTTP interface. The built-in `model.open` and `model.coding` tools manage coding sessions. See [External model service setup](/en/docs/roborsibench/service-setup) for the full procedure.
+
+## Changing ports and resuming
+
+Keep `ports.json` unchanged during a run. Restart the service and use a fresh output directory after changing a port. A resumed run still expects the port in the original snapshot.
