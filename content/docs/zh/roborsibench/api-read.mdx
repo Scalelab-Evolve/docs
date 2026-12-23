@@ -1,0 +1,84 @@
+---
+title: "任务、资源与观测"
+description: "从授权列表选择观测键，区分原生数组、视图、元数据和二进制附件。"
+---
+
+## api.read
+
+```text
+async api.read(
+    keys: str | list[str],
+    *,
+    ref: str | None = None,
+    capture_ref: bool = False,
+    encoded: bool = False,
+) -> Response
+```
+
+`response.id` 由 SDK 自动生成。普通读取从 `response.result` 取得解码值，`response.attachments` 为空。
+
+唯一的策略观测入口。先校验整批权限，再取同一帧。列表中有任一越权键时整批返回 `PERMISSION_DENIED`。
+
+| 参数 | 类型与约束 |
+| --- | --- |
+| `keys` | 单个完整路径 `str` 或非空、无重复的 `list[str]`。逐项取自 `api.policy_available_keys`，不支持通配符 |
+| `ref` | `str` 或 `None`。默认当前确认帧。可用读帧、动作或复核通知的 `observation_ref` |
+| `capture_ref` | `bool`。固定本次所读字段，返回可复用的引用 |
+| `encoded` | `bool`。保留数据包和附件，优先于默认解码 |
+
+| 调用形式 | `response.result` 与附件 |
+| --- | --- |
+| `read(key)` | `exam/*` 和 `view/*` 返回 JSON 值。原生键返回带长度为 1 的环境首维的 `numpy.ndarray` |
+| `read([key, ...])` | `dict[str, value]`，单元素列表也返回字典 |
+| `capture_ref=True` | 默认解码时返回 `(value_or_dict, ref: str)` |
+| `encoded=True` | `response.result` 是原始数据包，`response.attachments` 是二进制附件。包内有 `frame: int`、`items: dict` 和可选的 `observation_ref`、`auto_reset` |
+
+`items[key]` 使用 `value` 或从零起的 `index`，可带 `dtype`、`format`、`shape`。PNG 对应 RGB，NPY 对应深度等数组。引用仅保证已固定字段可用，历史帧缺失字段会报 `FRAME_EXPIRED`。
+
+```python
+q = f"robot/{api.robot_name}/qpos"
+keys = ["exam/frame", "exam/step_budget"]
+keys += [k for k in (q, "sensor/head_camera/rgb") if k in api.policy_available_keys]
+frame, ref = (await api.read(keys, capture_ref=True)).result
+assert (await api.read("exam/frame", ref=ref)).result == frame["exam/frame"]
+response = await api.read(keys, ref=ref, encoded=True)
+packet, blobs = response.result, response.attachments
+for path, item in packet["items"].items():
+    if "index" in item:
+        print(path, item["format"], len(blobs[item["index"]]))
+```
+
+### 读取失败
+
+宿主拒绝读取时，`await api.read(...)` 抛出 `ToolError`。`exc.response.id` 是请求 ID，`exc.response.status` 为 `"failed"`。从 `exc.response.result["code"]` 获取错误码，`["error"]` 是说明文本。
+
+宿主先检查键列表格式和重复项，再校验权限。任一键未获授权时，整批请求以 `PERMISSION_DENIED` 失败，`exc.response.result["denied_keys"]` 按请求顺序列出**全部未授权键**。只有一个未授权键时也返回 `list[str]`。不会返回部分观测或附件。当前帧和历史帧使用同一套权限校验。
+
+| 错误码 | 原因与处理 |
+| --- | --- |
+| `INVALID_REQUEST` | 键列表为空、有重复项或包含非法值。也可能是 `ref` 类型错误、引用不存在或属于别的环境。检查参数和引用来源 |
+| `PERMISSION_DENIED` | 路径未授权或拼写有误。核对当前授权列表和阶段 |
+| `FIELD_UNAVAILABLE` | 路径已授权，但该帧没有对应值。检查传感器状态和帧内容 |
+| `FRAME_EXPIRED` | 帧已推进，旧帧没有保留所需字段。读取新帧，或提前用 `capture_ref=True` 固定读取字段或动作终帧 |
+| `SUBMISSION_PENDING`、`SCENE_READ_ONLY` | 正在结算，或复核阶段无法读取实时帧。使用已有的有效帧引用 |
+| `AUTO_RESET` | 仿真故障后环境已重启。检查 `auto_reset` 并重新读取当前状态 |
+| `WALL_LIMIT`、`REVIEW_EXPIRED`、`SCENE_CLOSED` | 时间耗尽、复核结束或场景关闭。停止请求实时帧 |
+| `BACKEND_ERROR` | 仿真后端故障。保留请求 ID 和错误信息以便排查 |
+| `CONNECTION_LOST` | 通信中断，抛出 `RequestDisconnected`。若请求可能已发送，`exc.response.status` 为 `"unknown"` |
+
+直接读取结构化列表即可，可对照当前的 `api.policy_available_keys` 检查路径。
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import ToolError
+
+keys = ["exam/frame", "sensor/head_camera/rgb", "sensor/head_camera/depth"]
+try:
+    frame = (await api.read(keys)).result
+except ToolError as exc:
+    error = exc.response.result
+    if error["code"] == "PERMISSION_DENIED":
+        print("Unauthorized keys", error["denied_keys"])
+    raise
+```
+
+[查看运行时路径、类型与 RGBD 示例](/zh/docs/roborsibench/observations)

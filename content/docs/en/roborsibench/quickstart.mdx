@@ -24,7 +24,7 @@ The minimal example uses GPU 0 and the default Linux Landlock sandbox. It requir
 
 ## Minimal policy
 
-The stages are Playground and Exam. The API returns `"practice"` and `"exam"` respectively in `observation["phase"]`.
+The stages are Playground and Exam. The API returns `"playground"` and `"exam"` respectively in `self.api.phase`.
 
 The commands create a policy directory under `runs/` and print its path. The example verifies observation delivery, action execution and submission. The expected outcome is a completed evaluation with an unsuccessful task attempt.
 
@@ -35,30 +35,48 @@ cat > "$policy_dir/agent.py" <<'PY'
 from pathlib import Path
 from plugin.RoboRSIBench.policy.base_policy import BasePolicy
 
-class Policy(BasePolicy):
-    async def decide(self, observation, images):
-        if self.last_result is None and "action" in observation["tools"] and observation.get("qpos"):
-            return {"tool": "action", "args": {"qpos": observation["qpos"], "steps": 1}}
-        if observation["phase"] == "practice":
-            return {"tool": "finish", "args": {"status": "give_up"}}
-        return {"tool": "give_up", "args": {"seed_mode": "same"}}
+from plugin.RoboRSIBench.policy.base_policy import ToolError
 
-    async def finalize(self):
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        q = f"robot/{api.robot_name}/qpos"
+        data = (await api.read([q, "exam/step_budget"])).result
+        try:
+            await api.action(qpos=data[q][0].tolist(), steps=1)
+        except ToolError as exc:
+            if exc.reply["code"] != "STEP_LIMIT":
+                raise
+            if api.phase == "playground":
+                return await self.submit("give_up")
+        if api.phase == "exam":
+            return await api.give_up()
+        result = (await api.give_up(include_settled_attempt=True)).result
+        return await self.submit("give_up", generation=result["generation"])
+
+    async def submit(self, *args, **kwargs):
         path = Path("playground-count.txt")
         count = int(path.read_text()) if path.exists() else 0
         path.write_text(str(count + 1))
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
+        return await super().submit(*args, **kwargs)
 PY
 echo "$policy_dir"
 ```
 
-The policy holds the initial joint positions for one control step and ends the attempt on the next turn.
-
-In the Playground it saves a counter and submits `finish` with `status="give_up"`. In an exam it submits `give_up`. The exam finalization hook overrides the default model review.
+Hold the current joint positions for one control step, then give up. Playground writes a counter in `submit()` before finishing. An exam returns the `give_up()` result directly.
 
 ## Single-task test
+
+<Diagram lang="en" title="How to verify the first A1 run" chart={`
+flowchart TD
+    A["Policy directory<br/>agent.py"] --> R["roborsibench run"]
+    B["One exam seed<br/>policy-smoke.yml"] --> R
+    R --> H["Read joint positions after handshake"]
+    H --> M["Hold for one step<br/>Then call give_up"]
+    M --> I["roborsibench inspect"]
+    I --> V["Run result<br/>completed · used = 1"]
+    I --> S["Task result<br/>success = false"]
+`} />
 
 **Test configuration.** `runs/policy-smoke.yml` inherits the supermarket tasks, selects exam seed `2234` and disables recording. The command overwrites an existing file at that path. To preserve a custom configuration, choose another filename and update subsequent commands.
 
@@ -67,8 +85,9 @@ mkdir -p runs
 cat > runs/policy-smoke.yml <<'YAML'
 defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
 exam:
-  recording: {enabled: false}
-  exam_seeds: [2234]
+  seeds: [2234]
+
+recording: {enabled: false}
 YAML
 ```
 

@@ -3,7 +3,59 @@ title: "Prompts and model inputs"
 description: "Read task constraints and reference images, assemble messages and inspect the bundled roles."
 ---
 
-In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+In these examples, `api` refers to [`self.api`](/en/docs/roborsibench/client) inside `Policy`.
+
+## Configure a message template
+
+Save this evaluation file as `runs/my-lab.yml` in the main repository. `defaults` resolves from the declaring file. The top-level `prompt_template` and the phase files inside the template resolve from the main repository root regardless of the launch directory. Use nonempty UTF-8 files inside the repository. Absolute paths and symlinks escaping the repository are rejected.
+
+```yaml
+defaults: [../plugin/RoboRSIBench/config/lab.yml, _self_]
+prompt_template: runs/my-template.yml
+```
+
+`runs/my-template.yml`
+
+```yaml
+system: |-
+  Use only the listed tools.
+
+  {protocol}
+task: |-
+  {instruction}
+
+  {environments}
+
+  {embodiments}
+
+  {sensors}
+# phase_instructions:
+#   playground: runs/playground.md
+#   exam: runs/exam.md
+```
+
+## Substitution rules
+
+The host snapshots the template and phase files in the run plan. At startup and after each Playground reset, it generates five documents for the current attempt and fills `system` and `task`. Both fields must be nonempty strings.
+
+| Placeholder | Value |
+| --- | --- |
+| `{protocol}` | Current `protocol.md` followed by a blank line and the optional role text for this phase |
+| `{instruction}` | Current `instruction.md` with public resource references |
+| `{environments}`, `{embodiments}`, `{sensors}` | Full contents of each corresponding Markdown file |
+| `{task_name}`, `{phase}` | Task code such as `A1` and either `playground` or `exam` |
+| `{max_steps}`, `{finalize_seconds}` | Current phase's `steps_limit` and the shared review time in seconds |
+
+Substitution runs once. Braces inside the task text stay intact. Escape literal braces in the main template with `{{` and `}}`, as in `{{"tool":"done"}}`. Unknown variables fail on load. Optional `phase_instructions` select a Markdown file per phase. Role text expands only `{task_name}`, `{max_steps}` and `{task_instruction}`. The last becomes `See @<workspace>/prompts/instruction.md`. Leave other JSON and code unescaped.
+
+`(await api.read("exam/prompts")).result` returns the composed `system`, `task`, `protocol`, `task_name` and `task_includes_instruction`. This example embeds the protocol in `system`. When the flag is true, `task` already contains the instruction document. Read `exam/instruction` for the task text alone. Playground also returns `finalize` and may include `experience_dirs` for composed experience.
+
+## Workspace references and images
+
+- `@<workspace>/prompts/instruction.md` tells a model where to read a file. It does not inline text or attach an image. From the policy working directory, use `Path("prompts/instruction.md")`.
+- `prompts/task.json` contains `instruction`, `resources`, `image_paths`, `generation` and optionally `scene`. The `resources` list contains relative paths to files or directories such as `resources/item.png`. The instruction document normalizes these paths, `./resources/…` and already qualified references to `<workspace>/resources/…`. Unmentioned files appear under `Public references`.
+- `image_paths` lists every reference image in attachment order. Use `Path(name).read_bytes()` to read the original files. For each handle and generation, `api.model.coding` automatically appends references after caller images on the first successful turn. Pass images explicitly to `api.model.call` as needed.
+- The host maintains read-only `prompts/` and `resources/`. Read them again after a reset. Save experience in your own workspace files.
 
 ## Prompt files and task constraints
 
@@ -35,25 +87,19 @@ Continuous constraints require evidence over time. The policy can update its rec
 
 ## Model input construction
 
-`Policy.build_inputs` assembles task materials, observations and the previous tool result without making a model request. Call it from `decide` with `await self.build_inputs(observation)`.
+In `interact()` collect platform documents, task resources and current observations as needed. Label reference and live images separately and refresh them after a reset.
 
 ```python
-async def build_inputs(self, observation):
-    api = self.interface
-    docs = api.load_platform_prompts()
-    info = await api.task_info()
-    manifest, references = await api.call("resource.images")
-    messages = self.prompt_adapter.messages(
-        observation, purpose="decision", previous_result=self.last_result
-    )
-    return docs, info, messages, manifest, references
-```
+api = self.api
+import json
+from pathlib import Path
 
-- `api.load_platform_prompts()` synchronously returns the five texts keyed by filename. `await api.task_info()` calls `task.info` for the current `instruction`, `resources`, `policy_available_keys` and other metadata.
-- `resource.images` returns a reference manifest and binary attachments. Pair `manifest["images"]` with `references` in order. Tasks without reference images return empty lists. Live views arrive in `images` paired with `observation["attachments"]`. Label reference and live images separately for a multimodal model.
-- `observation["prompts"]` includes platform text such as `system` and `task`. The default decision view adds `decision` guidance. `messages` produces two text messages. The `system` message describes rules and tools. The `user` JSON contains task materials, current observations and the previous tool result. Send images through the model's image channel.
-- Use `purpose="role", role_instructions="..."` to give a subrole specific instructions, such as asking a reviewer to list evidence and unknowns for each constraint. `purpose="finalize"` is for Playground wrap-up only. See the [message builder](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.py) and [policy prompts](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.yml).
-- Use `generation` to distinguish attempts. Cache documents and reference images within one generation. When a new attempt starts, discard old frame references, target locations and plans, and reload task materials, resources and observations. The same `seed` can occur in multiple generations.
+docs = {p.name: p.read_text(encoding="utf-8") for p in Path("prompts").glob("*.md")}
+info = json.loads(Path("prompts/task.json").read_text(encoding="utf-8"))
+references = [Path(name).read_bytes() for name in info["image_paths"]]
+state = (await api.read(["exam/prompts", "exam/step_budget", "exam/frame"])).result
+print(info["instruction"], state["exam/step_budget"])
+```
 
 ## Role prompts in the bundled policy
 
@@ -61,8 +107,8 @@ The [bundled policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/p
 
 | Stage | Prompt and inputs | Output and destination |
 | --- | --- | --- |
-| Propose in the Playground | `practice.propose` receives observations, scored procedures and notes | Suggest a short procedure with observable cues, actions and a verification step. The policy converts the model's text `FINISH` into a `finish` tool call |
-| Act in the Playground | `practice.act` receives the procedure, latest observation, previous result and notes | Select one tool per turn. Save optional `notes` to `practice-notes.txt`. On settlement, `on_tool_result` appends `procedure`, `closed_by` and `score` to `experience.json`, clears the current plan and returns to the proposal stage |
+| Propose in the Playground | `playground.propose` receives observations, scored procedures and notes | Suggest a short procedure with observable cues, actions and a verification step. The policy converts the model's text `FINISH` into a `finish` tool call |
+| Act in the Playground | `playground.act` receives the procedure, latest observation, previous result and notes | Select one tool per turn. Save optional `notes` to `playground-notes.txt`. On settlement, `on_tool_result` appends `procedure`, `closed_by` and `score` to `experience.json`, clears the current plan and returns to the proposal stage |
 | Plan in the exam | `exam.plan` receives the seed's initial observation, inherited procedures and notes | Select and adapt relevant experience. Plan directly from the current observation when none applies |
 | Act in the exam | `exam.act` receives the plan, notes, current observation and previous result | Return one `{"tool": "...", "args": {}}` per turn. Adjust actions to the evidence and eventually declare `done` or `give_up` |
 

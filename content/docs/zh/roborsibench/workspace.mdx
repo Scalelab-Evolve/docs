@@ -1,7 +1,44 @@
 ---
-title: "沙盒与工作区"
+title: 工作区运行初始化
 description: "区分只读的策略快照和可写的经验目录，选择可跨节点保存的数据。"
 ---
+
+## 初始化一个节点
+
+先在策略目录准备 `agent.py`。从 `__file__` 找只读代码，从当前目录读写可继承的经验。把依赖授权的初始化放在握手之后，例如 `interact` 入口。练习重置时只刷新与场景相关的缓存。
+
+<Diagram lang="zh" title="启动时读取哪些文件，重置后重新读取哪些？" chart={`
+flowchart TD
+    A["运行器启动节点"] --> C["只读源码快照<br/>code/agent.py"]
+    A --> W["输入版本或空目录<br/>workspace/"]
+    C --> P["创建策略并握手"]
+    W --> I
+    I --> M["读取经验文件"]
+    P --> I["进入 interact()"]
+    I --> L["读取题面和资源"]
+    M --> D["根据经验与现场决策"]
+    L --> D
+    D -->|练习重试，保留经验| L
+    D -->|练习提交| S["冻结可继承文件"]
+    style S fill:#e0f5ed,stroke:#489b82
+`} />
+
+```python
+from pathlib import Path
+from plugin.RoboRSIBench.policy.base_policy import SimplePolicy
+
+class Policy(SimplePolicy):
+    async def interact(self):
+        self.code = Path(__file__).resolve().parent
+        self.workspace = Path.cwd()
+        self.params = self.policy_config.get("params") or {}
+        memory = self.workspace / "strategy.txt"
+        self.strategy = memory.read_text(encoding="utf-8") if memory.exists() else ""
+        self.instruction = (self.workspace / "prompts/instruction.md").read_text(encoding="utf-8")
+        await super().interact()
+```
+
+此片段沿用`SimplePolicy` 的 Codex 循环。无需模型时使用[自定义循环](/zh/docs/roborsibench/interaction)。准备好后，用[首次运行命令](/zh/docs/roborsibench/quickstart)指定策略目录和配置。如依赖外部服务，先完成[服务健康检查](/zh/docs/roborsibench/services)。
 
 **沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。`agent.py` 的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
 
@@ -28,7 +65,7 @@ workspace/
 | `Path("playground-count.txt")` 等工作区文件 | 可读写。存放笔记、技能脚本和参数 | 练习重试时保留，交卷后沿 `source` 指定的路径传递 |
 | 进程内变量、临时目录 | 暂存图像、计划和缓存 | 仅供当前进程使用，不用于跨节点传递经验 |
 
-**经验持久化。** [单任务教程](/zh/docs/roborsibench/quickstart)的 `finalize()` 将计数写入工作区。后续节点可在首次决策前检查文件是否存在，并通过 `Path("playground-count.txt").read_text()` 读取计数。技能参数、适用条件和验证结果也可采用相同方式保存。重要更新应在产生后及时写入，避免进程中断导致数据丢失。
+**经验持久化。** [单任务教程](/zh/docs/roborsibench/quickstart)的 `submit()` 将计数写入工作区。后续节点可在首次决策前检查文件是否存在，并通过 `Path("playground-count.txt").read_text()` 读取计数。技能参数、适用条件和验证结果也可采用相同方式保存。重要更新应在产生后及时写入，避免进程中断导致数据丢失。
 
 **数据访问范围。** 策略仅可使用当前任务材料、获准观测和允许继承的经验。禁止访问隐藏位姿、判分实现、专家轨迹和其他运行的记录。
 

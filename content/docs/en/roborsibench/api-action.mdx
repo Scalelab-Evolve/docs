@@ -1,0 +1,100 @@
+---
+title: "Action, planning and maps"
+description: "Inspect calibration, solve IK, send trajectories and check executed frames."
+---
+
+## api.robot.plan_ee
+
+```text
+async api.robot.plan_ee(
+    targets: dict[str, list[float]],
+) -> Response
+```
+
+Solve one simultaneous frame of end-effector targets while running. Requires `qpos`, `arms` and `kinematics`. `targets: dict[str, list[float]]` must be nonempty, with one eight-element row per published arm as specified below. This call issues no motion.
+
+On success returns `{"joint": {"action_type": "qpos", "values": [...], "mask": [...]}, "ik_failed_arms": []}`. An unsolved arm raises `ToolError` with `code` set to `PLAN_FAILED` and names in `exc.reply["ik_failed_arms"]`.
+
+```python
+arms = (await api.read("view/arms")).result
+left = arms["robot"]["left"]
+solution = (await api.robot.plan_ee({"left": [*left["pose"], left["gripper"]]})).result
+receipt = (await api.action(groups={"joint": solution["joint"]})).result
+```
+
+## api.action
+
+```text
+async api.action(
+    qpos: list | None = None,
+    *,
+    valid_mask: list | None = None,
+    groups: dict | None = None,
+    steps: int | None = None,
+    decision_basis: dict | None = None,
+    capture_ref: bool = True,
+) -> Response
+```
+
+All motion goes through this method. Supply exactly one of `qpos` and `groups`. Inspect `joint_names`, `action_types`, `action_groups` and `control_dt_s` in `read("view/description")` when granted.
+
+| Parameter | Type, constraints and defaults |
+| --- | --- |
+| `qpos` | Numeric list in joint order, equivalent to a position target in the `joint` group. Radians for rotation, metres for translation |
+| `valid_mask` | Boolean list matching `qpos`. `False` skips a component. Defaults to all selected. Incompatible with `groups` |
+| `groups` | Nonempty `dict[str, dict]`. Each group requires `values` and accepts `action_type: str` (first published type by default) and a matching `mask`. One robot per stream |
+| `steps` | Positive integer. One frame defaults to one step and can repeat. For trajectories the default and only valid count is the longest group's length |
+| `decision_basis` | Exactly `ref: str` from this attempt and `source` equal to `"explicit"` or `"last_delivered"`. Omit to leave the decision frame unlinked |
+| `capture_ref` | `bool`, default `True`. Save authorized end-frame values for a later `read`. `False` skips ordinary snapshots. Budget exhaustion still preserves the review frame. |
+
+`values` accepts `[D]`, `[T,D]` or `[T,1,D]` Python lists of finite float32-range integers or floats. Groups can have different lengths. Shorter groups stop sending commands when exhausted. Multiple groups on a frame cost one step.
+
+| Group | One frame |
+| --- | --- |
+| `joint` | `qpos` or published `qvel`. Width comes from `action_types`. Use the advertised name for another robot, e.g. `cap_arm/joint` |
+| `<arm>_ee` | `pose` is env-frame `[x,y,z,qw,qx,qy,qz,opening]` in metres with a nonzero quaternion and opening from 0 to 1. Omit inactive arms. No mask or simultaneous `joint`. Both arms may act together |
+| Mobile `chassis` | Body-frame `twist` is `[vx,wz]` in m/s and rad/s, positive forward and counterclockwise. At least one component must be zero. Mask the whole group. A mixed frame rejects the entire stream before admission |
+| Robots publishing `chassis/pose` | `[x,y,z,qx,qy,qz,qw]` with normalized planar rotation and whole-group mask. Mobile bases require `twist` |
+
+```python
+q = f"robot/{api.robot_name}/qpos"
+measured, ref = (await api.read(q, capture_ref=True)).result
+response = await api.action(
+    measured[0].tolist(), steps=2,
+    decision_basis={"ref": ref, "source": "explicit"},
+)
+receipt = response.result
+end_qpos = (await api.read(q, ref=receipt["observation_ref"])).result
+```
+
+### Action receipt
+
+The receipt is in `response.result`. Attachments are empty. On interruption, inspect `exc.response.result` and pass its `observation_ref` to `api.read` if present.
+
+| Field | Meaning |
+| --- | --- |
+| `request_id`, `execution_state` | Request ID and `executed`, `partially_executed`, `not_executed` or `unknown` |
+| `requested_steps`, `admitted_steps`, `executed_steps` | Requested, admitted and executed counts. The last can be `None` when uncertain. Check `confirmed_steps` if present |
+| `start_frame`, `first_control_frame`, `end_frame` | Last frame before execution, first executed frame or `None`, and final frame |
+| `budget_before`, `budget_after` | Each contains integer `limit`, `used` and `remaining` |
+| `observation_ref` | Saved frame reference for `api.read(keys, ref=...)`. Omitted when no snapshot was taken. |
+| Conditional fields | Playground `seed`. `decision_ref`, `decision_frame`, `decision_source` for a linked decision. `navigation` includes `base_pose`, `measured_velocity_world` and `status`. Also `session_state`, `session_reason`, `interrupted`, `rejected`, `ik_failed_arms` and `auto_reset` |
+
+## api.navigation.map
+
+```text
+async api.navigation.map() -> Response
+```
+
+Call when `exam/tools` includes `navigation.map`. Requires chassis and navigation head-camera RGB access. Reading the explored area sends no motion. Any previous velocity target persists.
+
+Returns `response.result` (info), `response.attachments[0]` (PNG). `frame` is the frame number, `base_pose` is `[x,y,yaw]` and `velocity_limits` gives `linear_m_s` and `angular_rad_s`. Map fields are lower-left `origin_m`, `resolution_m`, `pixels_per_cell`, `shape` (rows, columns), `known_cells`, `footprint_radius_m` and `axes`.
+
+```python
+response = await api.navigation.map()
+info, (png,) = response.result, response.attachments
+print(info["base_pose"], info["velocity_limits"])
+stop = (await api.action(groups={"chassis": {"action_type": "twist", "values": [0, 0]}})).result
+```
+
+[Check execution by request ID](/en/docs/roborsibench/api-runtime#apirequeststatus)

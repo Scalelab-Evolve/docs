@@ -1,0 +1,84 @@
+---
+title: "Task, resources and observations"
+description: "Select authorized keys and interpret native arrays, views, metadata and binary attachments."
+---
+
+## api.read
+
+```text
+async api.read(
+    keys: str | list[str],
+    *,
+    ref: str | None = None,
+    capture_ref: bool = False,
+    encoded: bool = False,
+) -> Response
+```
+
+The SDK generates `response.id`. A decoded read puts the value in `response.result` and leaves `response.attachments` empty.
+
+The sole policy observation entry point. The host authorizes the whole batch before reading one frame. One forbidden key rejects the batch with `PERMISSION_DENIED`.
+
+| Parameter | Type and constraints |
+| --- | --- |
+| `keys` | One full path as `str` or a nonempty `list[str]` of distinct paths from `api.policy_available_keys`. No wildcards |
+| `ref` | `str` or `None`. Defaults to the latest confirmed frame. Accepts `observation_ref` from a read, action or review notice |
+| `capture_ref` | `bool`. Save the requested fields and return a reusable reference |
+| `encoded` | `bool`. Return the packet and attachments without decoding |
+
+| Call | Return value |
+| --- | --- |
+| `read(key)` | JSON value for `exam/*` and `view/*`. Native keys return a `numpy.ndarray` with a leading environment dimension of size one |
+| `read([key, ...])` | `dict[str, value]` even for a one-element list |
+| `capture_ref=True` | In decoded mode returns `(value_or_dict, ref: str)` |
+| `encoded=True` | `response.result` (packet), `response.attachments` (blobs). The packet contains `frame: int`, `items: dict` and optionally `observation_ref` and `auto_reset` |
+
+Each `items[key]` carries either `value` or a zero-based attachment `index`, with optional `dtype`, `format` and `shape`. RGB uses PNG and arrays such as depth use NPY. Only captured fields are guaranteed on historical frames. Missing fields can raise `FRAME_EXPIRED`.
+
+```python
+q = f"robot/{api.robot_name}/qpos"
+keys = ["exam/frame", "exam/step_budget"]
+keys += [k for k in (q, "sensor/head_camera/rgb") if k in api.policy_available_keys]
+frame, ref = (await api.read(keys, capture_ref=True)).result
+assert (await api.read("exam/frame", ref=ref)).result == frame["exam/frame"]
+response = await api.read(keys, ref=ref, encoded=True)
+packet, blobs = response.result, response.attachments
+for path, item in packet["items"].items():
+    if "index" in item:
+        print(path, item["format"], len(blobs[item["index"]]))
+```
+
+### Read errors
+
+When the host rejects a read, `await api.read(...)` raises `ToolError`. The request ID is `exc.response.id` and `exc.response.status` is `"failed"`. Inspect `exc.response.result["code"]` for the error code and `["error"]` for the message.
+
+The host checks key types and duplicates before authorization. If any key is unauthorized, the entire batch fails with `PERMISSION_DENIED`. Read `exc.response.result["denied_keys"]` for all unauthorized paths in request order. This is a `list[str]` even for one denied key. No partial results or attachments are returned. Live and historical reads use the same permission check.
+
+| Code | Cause and handling |
+| --- | --- |
+| `INVALID_REQUEST` | Empty list, duplicate or invalid keys, invalid reference type, unknown reference or reference from another environment. Check arguments and frame origin |
+| `PERMISSION_DENIED` | Unauthorized or misspelled path. Check grants and phase |
+| `FIELD_UNAVAILABLE` | An authorized path has no value in this frame. Check the sensor and frame contents |
+| `FRAME_EXPIRED` | A past frame lacks the requested fields. Read a new frame or pin fields in advance with `capture_ref=True` on `read` or `action` |
+| `SUBMISSION_PENDING`, `SCENE_READ_ONLY` | Settlement is pending or a live frame is unavailable in review. Use a valid saved reference |
+| `AUTO_RESET` | Simulation restarted after a fault. Inspect `auto_reset` and read the current state again |
+| `WALL_LIMIT`, `REVIEW_EXPIRED`, `SCENE_CLOSED` | Deadline reached, review ended or scene closed. Stop requesting live frames |
+| `BACKEND_ERROR` | Simulation backend failure. Keep the request ID and error details |
+| `CONNECTION_LOST` | Transport failure raises `RequestDisconnected`. If the request may have been sent, `exc.response.status` is `"unknown"` |
+
+Use the structured list directly. Compare the paths with `api.policy_available_keys` for the current session.
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import ToolError
+
+keys = ["exam/frame", "sensor/head_camera/rgb", "sensor/head_camera/depth"]
+try:
+    frame = (await api.read(keys)).result
+except ToolError as exc:
+    error = exc.response.result
+    if error["code"] == "PERMISSION_DENIED":
+        print("Unauthorized keys", error["denied_keys"])
+    raise
+```
+
+[See runtime paths, types and an RGBD example](/en/docs/roborsibench/observations)

@@ -1,0 +1,185 @@
+---
+title: "Model gateway and metering"
+description: "Choose single-turn inference, a coding session or a Responses request. Register actual calls to external providers."
+---
+
+## Choosing a method
+
+The host meters `call`, `coding` and `responses` automatically. These examples need a configured gateway and may incur charges. Use `attempt` or a manual `begin` and `report` pair only for independent provider calls.
+
+Options below apply to the default Codex gateway. `role`, `model` and `effort` are nonempty strings identifying the role, model and reasoning effort. The latter two default to host settings. `images` is an ordered sequence of byte strings.
+
+## api.model.call
+
+```text
+async api.model.call(
+    *,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+Run one independent inference with all context supplied by the caller.
+
+| `**options` | Contract |
+| --- | --- |
+| `text`, `system`, `prompts` | `text: str` supplies user text. `prompts: dict` with `system: str` takes precedence over top-level `system: str`. Without `text` the gateway sends the options as JSON, including serializable context such as `observation` |
+| `response_format` | `"text"` returns `str`, `"json"` returns parsed JSON. Defaults to text with `text` and JSON otherwise |
+| `timeout_s`, `no_retry` | Seconds `0 < t <= 3600`, default 600. `no_retry: bool=False` allows up to four attempts |
+| `role`, `model`, `effort` | Default role `"native"`. Supply PNG bytes in `images` |
+
+```python
+goal = (await api.read("exam/instruction")).result
+summary = (await api.model.call(text=goal, system="List observable success criteria.",
+                               response_format="text", role="planner")).result
+```
+
+## api.model.open
+
+```text
+async api.model.open(
+    *,
+    role: str = 'policy',
+    agent: str = 'codex',
+    **settings,
+) -> Response
+```
+
+Open a coding session for this client and get the `handle: str` from `response.result`. Only `agent="codex"` is supported. `role` defaults to `"policy"`. `**settings` accepts only `model`, `effort` and `sandbox`. Choose `"workspace-write"` (default) or `"read-only"`. A handle survives playground resets within its node and expires at node end.
+
+```python
+handle = (await api.model.open(role="reviewer", sandbox="read-only")).result
+```
+
+## api.model.coding
+
+```text
+async api.model.coding(
+    *,
+    prompt: str,
+    handle: str | None = None,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+`prompt: str` must be nonempty. Pass the `handle: str` from `open` to continue a session or omit it for an ephemeral turn. One outstanding turn per handle. Public references follow caller images on the first successful turn per attempt and handle.
+
+| `**options` | Contract |
+| --- | --- |
+| `agent`, `role`, `model`, `effort`, `sandbox` | Same types as `open`. Use only without a handle. Otherwise set these at creation |
+| `system`, `subdir` | System instructions as `str`. Working directory as an existing relative directory within the workspace, default root |
+| `readonly_paths` | `list[str]` of existing top-level workspace files or directories to mount read-only in the sandbox. No symlinks |
+| `timeout_s` | Seconds `0 < t <= 28800`, default 1800, bounded by remaining phase time |
+| `stop_on_finalizing` | `bool=False`. Requires a handle when enabled and interrupts the turn at review. During a 6000-step playground node this mode uses `playground.coding_timeout_s`. Ordinary calls use the smaller timeout |
+| `mcp_url`, `mcp_name`, `mcp_tool_timeout_s` | Optional `http://127.0.0.1:<port>/mcp/` with port 1–65535. Name matches `^[a-z][a-z0-9_-]{0,31}$`, default `rpent`. Tool timeout in `(0,28800]` seconds, default 240, rounded up |
+
+Returns a `dict` normally containing `returncode: int | None`, `timed_out: bool`, text `output`, `stdout`, `stderr` and optional `failure_kind`. For a turn timeout check `timed_out`, `code="TIMEOUT"` and `timeout_scope="model_turn"`. Phase interruption may raise `ToolError`.
+
+```python
+turn = (await api.model.coding(handle=handle, prompt="Read prompts/instruction.md and summarize the goal.",
+                              timeout_s=120)).result
+if not turn["timed_out"] and turn["returncode"] == 0:
+    print(turn["output"])
+```
+
+## api.model.responses
+
+```text
+async api.model.responses(
+    *,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+Send a Responses request through the host. Returns `{"status": int, "body": ...}`. Check HTTP status and inspect the body. The host requests streaming and combines events.
+
+- `body: dict` must contain `input: str | list`. Alternatively pass `body_json_attachment=True`, omit `body` and send exactly one UTF-8 JSON byte string of at most 32 MiB in `images`.
+- `headers: dict[str,str]` forwards only single-line `session_id` and `conversation_id`. `model`, `role` and `effort` have the meanings above. Default role is `native`. An existing `body.reasoning.effort` wins.
+- `timeout_s` defaults to 900 seconds in `(0,3600]`. `max_retries: int=8` sets total attempts, clamped to 1–10. `no_retry=True` forces one attempt.
+
+```python
+reply = (await api.model.responses(body={"input": "List two checks for a stable grasp."}, no_retry=True)).result
+print(reply["status"], reply["body"])
+```
+
+## api.model.request
+
+```text
+api.model.request(*, role: str, model: str) -> ModelRequest
+```
+
+Create a metering object for one external inference. `role` identifies the caller and `model` names the model. Both are nonempty strings up to 256 characters. This synchronous call generates a logical request ID locally. It sends nothing and records no usage. Create a new object for each inference and reuse it for retries.
+
+## request.attempt
+
+```text
+request.attempt() -> AsyncContextManager[dict]
+```
+
+Enter the context once for each actual send. The SDK numbers attempts from 1, registers each with `model.begin` and calls `model.report` on exit. Normal exit records `completed`, an exception records `failed` and cancellation records `cancelled`. Fill the returned dictionary with known `usage` and `provider_request_id` as specified under `api.model.report`. The policy calls the service and decides when to retry. Catch exceptions outside the context. This example retries a timeout once using a policy-supplied `provider`.
+
+```python
+request = api.model.request(role="vision", model="local-sam")
+for retry in range(2):
+    try:
+        async with request.attempt() as report:
+            result = await provider.segment(png)
+            if result.get("id"):
+                report["provider_request_id"] = result["id"]
+        break
+    except TimeoutError:
+        if retry:
+            raise
+```
+
+## api.model.begin
+
+```text
+async api.model.begin(*, request_id: str, role: str, model: str, attempt: int = 1) -> Response
+```
+
+Use these lower-level methods only for manual metering. Supply a nonempty `request_id` of at most 256 characters. Reuse it for retries and increment `attempt` starting at 1. The SDK handles both steps when using `request.attempt()`.
+
+Register before sending when metering manually. Returns `{"recorded": True, "status": "pending"}` initially. A duplicate returns the existing status.
+
+```python
+from uuid import uuid4
+
+identity = dict(request_id=uuid4().hex, role="vision", model="local-sam", attempt=1)
+ack = (await api.model.begin(**identity)).result
+```
+
+## api.model.report
+
+```text
+async api.model.report(
+    *,
+    request_id: str,
+    role: str,
+    model: str,
+    status: str,
+    attempt: int = 1,
+    **details,
+) -> Response
+```
+
+`status: str` is `completed`, `failed` or `cancelled`. Returns `{"recorded": True, "status": status}`. Supported `**details` fields follow.
+
+- `provider_request_id: str | None` has at most 256 characters.
+- `usage: dict` accepts only `input_tokens`, `output_tokens`, `cached_input_tokens` and `reasoning_tokens`. Values are nonnegative integers or `None`. Omit unknown counters.
+
+```python
+try:
+    result = await provider.segment(png)
+except BaseException as exc:
+    import asyncio
+    status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+    await api.model.report(**identity, status=status)
+    raise
+else:
+    await api.model.report(**identity, status="completed", usage=result.get("usage") or {})
+```
+
+[Start an external service and verify metering](/en/docs/roborsibench/service-setup)

@@ -1,0 +1,9 @@
+{
+  "pagesIndex": "../observations",
+  "defaultOpen": false,
+  "pages": [
+    "../actions",
+    "../models",
+    "../interaction"
+  ]
+}

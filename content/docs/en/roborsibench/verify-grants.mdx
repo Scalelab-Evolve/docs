@@ -1,0 +1,53 @@
+---
+title: "Example · Verify grants"
+description: "Check authorized keys, joint positions and the head camera image on A1 without a model."
+---
+
+Create `runs/observe-a1.yml` using [Configuration and grants](/en/docs/roborsibench/observation-config), then run the commands below from the repository root.
+
+This policy reads one frame during the A1 exam, prints permissions and array shapes, then submits `give_up`. It makes no model calls and sends no robot actions.
+
+```bash
+probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
+cat > "$probe/agent.py" <<'PY'
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        print("KEYS", sorted(api.policy_available_keys), flush=True)
+        print("TASK_KEYS", [k for k in api.policy_available_keys if k.endswith("/result")], flush=True)
+
+        q = f"robot/{api.robot_name}/qpos"
+        rgb = "sensor/head_camera/rgb"
+        data = (await api.read(["exam/frame", q, rgb])).result
+        print("FRAME", data["exam/frame"], "QPOS", data[q].shape,
+              "RGB", data[rgb].shape, flush=True)
+        await api.give_up()
+PY
+
+trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
+roborsibench run --config runs/observe-a1.yml --target A1 \
+  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$trial/eval"
+cat "$trial/eval/exam-A1-0/agent-0.log"
+```
+
+`KEYS` includes these A1 exam paths. Use the robot name from your run.
+
+```text
+exam/frame
+exam/instruction
+exam/phase
+exam/prompts
+exam/simulation_time_s
+exam/step_budget
+exam/tools
+robot/robot/embodiment
+robot/robot/qpos
+sensor/head_camera/rgb
+view/description
+```
+
+`TASK_KEYS []` means no `/result` keys were published. `QPOS` and `RGB` have a leading dimension of 1.

@@ -1,0 +1,97 @@
+---
+title: "Receipts, errors and connections"
+description: "Check execution, log policy evidence and handle disconnects."
+---
+
+## api.request.status
+
+```text
+async api.request.status(request_id: str) -> Response
+```
+
+Pass the nonempty host ID of the original operation as `request_id: str`. Uses the receipt connection when available. A lookup never repeats an action.
+
+The result includes `request_id`, `session_state`, `session_reason` and `status`.
+
+| `status` | Meaning |
+| --- | --- |
+| `completed` | `receipt: dict` is a public summary. Check `code`, `execution_state` and `executed_steps` for errors or partial execution. Original observations and media are omitted |
+| `pending` | Still running. Actions may include `confirmed_steps: int` |
+| `expired` / `unknown` | Result evicted or ID unseen. `execution_state="unknown"` and `executed_steps=None`. Inspect the scene before deciding |
+
+```python
+q = (await api.read(f"robot/{api.robot_name}/qpos")).result
+response = await api.action(q[0].tolist(), steps=1)
+status = (await api.request.status(response.id)).result
+print(status["status"], status.get("receipt"))
+```
+
+## api.policy.record
+
+```text
+async api.policy.record(kind: str, details: dict) -> Response
+```
+
+`kind: str` accepts `"program"` or `"verification"`. `details: dict` must be JSON serializable. Appends program or verification evidence to the audit log. Returns `{"recorded": True}` without changing the score.
+
+```python
+await api.policy.record("verification", {"frame": (await api.read("exam/frame")).result, "visible": True})
+```
+
+## PolicyClient
+
+```text
+PolicyClient(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    policy_config: dict | None = None,
+) -> PolicyClient
+```
+
+The runner creates this in a running event loop. Supply connected asyncio streams and an optional `policy_config: dict | None`. Returns a client. Policies access the instance through `self.api`.
+
+## api.close
+
+```text
+async api.close() -> None
+```
+
+Takes no arguments. Cancels the reader, closes the receipt client and writer, and returns `None`. The runner owns this step. Keep the client open during callbacks.
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import PolicyClient
+
+async def inspect_session(reader, writer):
+    api = PolicyClient(reader, writer)
+    try:
+        return (await api.read("exam/frame")).result
+    finally:
+        await api.close()
+```
+
+## Error handling
+
+Catch `ToolError` when an action reaches its limit. Read `executed_steps`, `budget_after`, `observation_ref` and `remaining_seconds` on `exc.reply` and [submit](/en/docs/roborsibench/submission) inside `interact()`.
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import ToolError, RequestDisconnected
+
+try:
+    frame = (await api.read("exam/frame")).result
+except ToolError as exc:
+    print(exc.reply.get("code"), exc.reply["error"], len(exc.images))
+except RequestDisconnected as exc:
+    print(exc.reply["request_id"], exc.reply["execution_state"])
+    raise
+```
+
+| Exception or code | Handling |
+| --- | --- |
+| `ToolError` | `reply: dict` holds the error and any execution summary. `images` contains returned attachments |
+| `INVALID_REQUEST`, `PERMISSION_DENIED`, `TOOL_UNAVAILABLE` | Check types, key grants, tools and phase |
+| `REQUEST_ID_CONFLICT` | An ID was used with different arguments or attachments. Assign a fresh ID to new operations |
+| `ACTION_REJECTED`, `PLAN_FAILED`, `BACKEND_ERROR` | Check executed steps and scene before replanning |
+| `STEP_LIMIT`, `WALL_LIMIT`, `SUBMISSION_PENDING`, `SCENE_READ_ONLY` | Stop acting and check phase and time remaining |
+| `FRAME_EXPIRED`, `REVIEW_EXPIRED`, `SCENE_CLOSED` | Frame or window expired. Refresh only if reading is still allowed |
+| `RequestDisconnected` | `reply["code"] == "CONNECTION_LOST"`. Unsent requests are `not_executed`. Sent requests are `unknown`. Avoid blind retries |

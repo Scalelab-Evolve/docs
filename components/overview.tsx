@@ -1,8 +1,9 @@
 import Link from 'next/link';
-import { ArrowUpRight, Waypoints, Terminal, Boxes, Network, Download, ListChecks } from 'lucide-react';
+import { ArrowUpRight, Waypoints, Terminal, Boxes, Network, Download, ListChecks, Play, BookOpen, ClipboardCheck, ChartColumn } from 'lucide-react';
 
 export function Overview({ lang, simulator = false }: { lang: string; simulator?: boolean }) {
   const zh = lang === 'zh';
+  const stages = [Play, BookOpen, ClipboardCheck, ChartColumn];
   const items = simulator ? [
     { url: 'roboevolve/install', title: zh?'安装 RoboEvolve':'Install RoboEvolve', icon: Download,
       desc: zh?'配置仿真环境、插件与场景资产':'Set up simulation and assets' },
@@ -17,26 +18,30 @@ export function Overview({ lang, simulator = false }: { lang: string; simulator?
       desc: zh?'通过超市 A1 验证策略接入':'Verify integration on A1' },
     { url: 'roborsibench/protocols', title: zh?'选择评测协议':'Choose a protocol', icon: Waypoints,
       desc: 'Zero-shot · Direct · Transfer' },
-    { url: 'roborsibench/architecture', title: zh?'架构与生命周期':'Architecture', icon: Network,
-      desc: zh?'追踪评测从调度到交卷的过程':'Trace the client lifecycle' },
+    { url: 'roborsibench/client', title: 'API Reference', icon: Network,
+      desc: zh?'查找方法、参数、返回值和示例':'Find methods, parameters, returns and examples' },
     { url: 'roborsibench/policy', title: zh?'接入 Policy':'Connect a policy', icon: Boxes,
       desc: zh?'实现决策循环和阶段回调':'Implement the decision loop' },
   ];
   return <div className="not-prose overview">
     <div className="bench-flow">
       {(simulator ? [
-        ['01',zh?'选择任务':'Task',zh?'任务 ID':'Task ID'],
-        ['02',zh?'初始化':'Setup',zh?'场景与种子':'Scene and seed'],
-        ['03',zh?'仿真交互':'Simulation',zh?'观测与动作':'Observe and act'],
-        ['04',zh?'任务判定':'Check',zh?'完成与进度':'Success and progress'],
+        [zh?'选择任务':'Task',zh?'任务 ID':'Task ID'],
+        [zh?'初始化':'Setup',zh?'场景与种子':'Scene and seed'],
+        [zh?'仿真交互':'Simulation',zh?'观测与动作':'Observe and act'],
+        [zh?'任务判定':'Check',zh?'完成与进度':'Success and progress'],
       ] : [
-        ['01',zh?'初始化':'Initialize',zh?'策略快照':'Snapshot'],
-        ['02',zh?'练习':'Playground',zh?'经验迭代':'Iterate'],
-        ['03',zh?'盲考':'Exam',zh?'独立种子':'Isolated seeds'],
-        ['04',zh?'评分':'Score',zh?'声明与判定':'Declaration + Check'],
-      ]).map(([index,title,sub])=><div key={index}>
-        <span>{index}</span><strong>{title}</strong><small>{sub}</small>
-      </div>)}
+        [zh?'初始化':'Initialize',zh?'策略快照':'Snapshot'],
+        [zh?'练习':'Playground',zh?'经验迭代':'Iterate'],
+        [zh?'盲考':'Exam',zh?'独立种子':'Isolated seeds'],
+        [zh?'评分':'Score',zh?'声明与判定':'Declaration + Check'],
+      ]).map(([title,sub], index) => {
+        const Icon = stages[index];
+        return <div key={title}>
+          <span aria-hidden="true">{simulator ? String(index + 1).padStart(2, '0') : <Icon size={17}/>}</span>
+          <strong>{title}</strong><small>{sub}</small>
+        </div>;
+      })}
     </div>
     <div className="start-links">{items.map(({url,title,desc,icon:Icon})=>
       <Link href={'/'+lang+'/docs/'+url} key={url}>

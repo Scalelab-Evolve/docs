@@ -13,7 +13,7 @@ declare global { interface Window { mermaid?: DiagramEngine } }
 let enginePromise: Promise<DiagramEngine> | undefined;
 
 function loadEngine() {
-  // Both diagrams on the architecture page share one script and one initialization.
+  // All diagrams share the same script and initialization.
   return enginePromise ??= new Promise<DiagramEngine>((resolve, reject) => {
     const script = document.createElement('script');
     script.src = basePath + '/mermaid.min.js';
@@ -28,7 +28,8 @@ function loadEngine() {
           clusterBorder: '#b4c7e6', clusterBkg: '#f7faff', noteBkgColor: '#eff6ff',
           actorBkg: '#edf4ff', actorBorder: '#81a1dc', actorTextColor: '#1c365e',
           labelBoxBkgColor: '#e5edfc', signalColor: '#375182', signalTextColor: '#22385c',
-        }, sequence: { wrap: true, useMaxWidth: true, width: 185, actorMargin: 40 },
+        }, flowchart: { rankSpacing: 32, nodeSpacing: 36, padding: 10, wrappingWidth: 184, minNodeWidth: 96 },
+        sequence: { wrap: true, useMaxWidth: true, width: 185, actorMargin: 40 },
       });
     return engine;
   });

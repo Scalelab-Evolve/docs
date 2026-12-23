@@ -28,6 +28,16 @@ roborsibench inspect runs/smoke-a1 --node exam-A1-0 --events
 
 ## Resuming an interrupted run
 
+<Diagram lang="en" title="Resume the original run or start a new one?" chart={`
+flowchart TD
+    A["Inspect report.json and node logs"] --> B{"Interrupted run?"}
+    B -->|Yes| C{"Reuse original snapshot?"}
+    B -->|No| D["Check validity and failure reason"]
+    C -->|Yes| R["Original output directory<br/>roborsibench resume"]
+    C -->|No| N["New policy and output directory<br/>roborsibench run"]
+    D -->|Rerun needed| N
+`} />
+
 Use `resume` with the original output directory only after an interruption. The server reuses the original policy snapshot.
 
 ```bash

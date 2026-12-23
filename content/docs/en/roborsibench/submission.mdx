@@ -1,38 +1,74 @@
 ---
-title: "Submission and scoring"
+title: Reset and submit
 description: "Declare an attempt with done or give_up and submit the entire Playground session with finish."
 ---
 
-## Submission interface
+## End an attempt or a node
 
-**End each Playground attempt with `done` or `give_up`.** Use `done` when public observations support completion and `give_up` when abandoning the attempt. Both settle the attempt and start the next one automatically.
+<Diagram lang="en" title="How settlement advances simulation" chart={`
+sequenceDiagram
+    participant P as Policy
+    participant H as Host
+    P->>H: done() or give_up()
+    alt Running
+        H->>H: Advance about 1 simulated second for stability
+    else Exam review after step exhaustion
+        H->>H: Use the frozen frame
+    end
+    alt Playground
+        H->>H: Record attempt and reset
+        H-->>P: Score with optional generation and seed
+        opt Submit node
+            P->>P: submit() persists experience
+            P->>H: finish(status, generation)
+            H-->>P: submitted = true
+        end
+    else Exam
+        H-->>P: submitted = true, seed ends
+    end
+`} />
 
-Group attempts by `tool` to count completion claims and abandonments. The `success` field records whether Check passed.
+During normal execution, `done()`, `give_up()` and playground `reset()` advance about one simulated second for stability. The host counts `max(1, round(control_hz or 30))` control frames, for example 15 at 15 Hz. These frames cost no action steps. Exam review after step exhaustion settles on the frozen frame.
 
-| Situation | Return value | Effect |
-| --- | --- | --- |
-| Playground, claim completion | `{"tool":"done","args":{"seed_mode":"same"}}` | Record a completion claim, return progress and retry the same seed |
-| Playground, abandon this attempt | `{"tool":"give_up","args":{"seed_mode":"same"}}` | Record abandonment, return progress and retry the same seed |
-| Playground, submit the whole task | `{"tool":"finish","args":{"status":"done"}}` | Run `finalize()` and freeze the workspace for later tasks. Set status to `give_up` if unsuccessful |
-| Exam, declare completion | `{"tool":"done","args":{"seed_mode":"same"}}` | End the seed. Autonomous success also requires the final host Check to pass |
-| Exam, abandon the attempt | `{"tool":"give_up","args":{"seed_mode":"same"}}` | End the seed without claiming success |
+In playground, `done` claims completion, `give_up` abandons the attempt and `reset` retries. All three preserve workspace and remaining budget, and reset before returning. Read fresh task data, resources and observations to retry. To submit, retain the settled `generation`. `submit()` wraps up the node by calling `finish()`, which advances no further frames.
 
-> Playground still supports `reset`, but it does not distinguish completion from abandonment, so avoid it for routine retries.
+An exam seed allows one attempt. Return after `done()` or `give_up()`. This example selects a declaration from public evidence.
 
-## Attempt settlement and finalization
+```python
+async def end_attempt(self, verified: bool):
+    api = self.api
+    settle = api.done if verified else api.give_up
+    if api.phase == "exam":
+        return await settle()
+    attempt = await settle(include_settled_attempt=True)
+    status = "done" if verified else "give_up"
+    return await self.submit(status, generation=attempt["generation"])
+```
 
-- **Settle a Playground attempt.** The next attempt retains the workspace and remaining budget. Set `seed_mode="same"` to retry the current seed or `"random"` to resample. The default result is a progress score from 0 to 100. In the Playground add `"include_settled_attempt": true` to get an object with `generation`, `seed` and `score`.
-- **Submit the Playground task.** `finish` ends the entire Playground node. Provide `status` for a real policy and optionally a `reason`. When citing an earlier attempt, use its `generation`. In a custom loop call `await self.submit({"status":"done","generation":n})` and return. `submit` runs `finalize()` once before sending `finish`. Calling the native `finish` directly skips that hook.
-- **Submit an exam attempt.** Each seed allows a single attempt. Send `done` or `give_up` and return. Exam allows no retries, `finish` or Playground settlement details.
+## Exhausted action budget
 
-The [defaults](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/config/exam_base.yml) allow 6,000 action steps per Playground task and 2,000 per exam seed. At the step limit the host sends a `finalizing` notice and `BasePolicy.run()` cancels the active `interact()`. Allow cancellation in a custom loop.
+When an action consumes the remaining steps, `api.action` raises `ToolError`. Inspect `exc.reply` inside `interact()`. Some steps may have executed. Check `executed_steps`, `budget_after` and `observation_ref`. `remaining_seconds` is the review time at receipt creation. Transport and inference consume part of it.
 
-| Phase | Callback | Available operations |
-| --- | --- | --- |
-| Playground | `on_finalizing(notice)` | By default calls `submit()`, which runs `finalize()` to save experience before sending `finish` |
-| Exam | `on_exam_finalizing(notice)` | Read the frozen frame with `obs, images = await self.observe(ref=notice["observation_ref"])`. Combine it with earlier evidence to choose `done` or `give_up`. Actions are disabled |
+During playground review, call `submit()` directly. In an exam, use the frozen frame to choose `done()` or `give_up()` within the window. This example gives up without sufficient evidence. Exam wall timeout closes the seed immediately.
 
-Finalization lasts up to 300 seconds. Use `notice["remaining_seconds"]` for the remaining time. The default wall deadline is 18,000 seconds per exam seed including inference and tool calls. Reaching it closes the attempt immediately.
+```python
+from plugin.RoboRSIBench.policy.base_policy import ToolError
+
+async def act(self, qpos):
+    try:
+        return await self.api.action(qpos=qpos, steps=1)
+    except ToolError as exc:
+        if exc.reply["code"] != "STEP_LIMIT":
+            raise
+        if exc.reply["remaining_seconds"] <= 0:
+            return
+        if self.api.phase == "playground":
+            return await self.submit("give_up")
+        frame = (await self.api.read("exam/frame", ref=exc.reply["observation_ref"])).result
+        return await self.api.give_up(reason=f"Unverified at frame {frame}")
+```
+
+[Settlement parameters](/en/docs/roborsibench/api-submit) · [Customize submit](/en/docs/roborsibench/api-policy#selfsubmit)
 
 ## Scoring rules
 

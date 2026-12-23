@@ -3,7 +3,59 @@ title: "平台提示词与模型输入"
 description: "读取任务指令、约束与参考图，组合策略消息并区分内置角色。"
 ---
 
-以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+以下示例中的 `api` 指 `Policy` 实例的 [`self.api`](/zh/docs/roborsibench/client)。
+
+## 配置拼接模板
+
+把以下评测配置保存为主仓的 `runs/my-lab.yml`。`defaults` 从该配置所在目录寻找基础文件。顶层 `prompt_template` 和模板内的阶段文件路径都从主仓根目录解析，与启动目录无关。文件须为仓库内可读的非空 UTF-8 文件，绝对路径和越界链接会被拒绝。
+
+```yaml
+defaults: [../plugin/RoboRSIBench/config/lab.yml, _self_]
+prompt_template: runs/my-template.yml
+```
+
+`runs/my-template.yml`
+
+```yaml
+system: |-
+  Use only the listed tools.
+
+  {protocol}
+task: |-
+  {instruction}
+
+  {environments}
+
+  {embodiments}
+
+  {sensors}
+# phase_instructions:
+#   playground: runs/playground.md
+#   exam: runs/exam.md
+```
+
+## 填充规则
+
+宿主在加载配置时读取模板和阶段文件，将正文保存在运行计划中。启动和每次 Playground 重置时，宿主按当前尝试生成五份文档，再替换 `system` 与 `task` 中的占位符。这两个字段都必须是非空字符串。
+
+| 模板变量 | 填入的内容 |
+| --- | --- |
+| `{protocol}` | 当前 `protocol.md` 全文，如配置了该阶段的角色文件，再空一行拼接角色正文 |
+| `{instruction}` | 当前 `instruction.md`，含题面和公开资源引用 |
+| `{environments}`、`{embodiments}`、`{sensors}` | 对应同名 Markdown 文件全文 |
+| `{task_name}`、`{phase}` | 任务代号，如 `A1`，以及 `playground` 或 `exam` |
+| `{max_steps}`、`{finalize_seconds}` | 当前阶段的 `steps_limit` 与全局收尾秒数 |
+
+主模板只替换一遍，题面中的花括号会原样保留。模板内要输出字面花括号，用 `{{` 和 `}}`，例如 `{{"tool":"done"}}`。未知变量会在加载时报错。可选的 `phase_instructions` 按阶段独立选择 Markdown。角色正文只替换 `{task_name}`、`{max_steps}` 和 `{task_instruction}`，最后一项填成 `See @<workspace>/prompts/instruction.md`。其余代码和 JSON 无需转义。
+
+`(await api.read("exam/prompts")).result` 返回拼接后的 `system`、`task`、`protocol`、`task_name` 和 `task_includes_instruction`。上例的 `system` 已含协议，`task_includes_instruction` 为真时 `task` 已含完整题面。单独读取题面用 `exam/instruction`。Playground 还提供 `finalize`，合并经验时可有 `experience_dirs`。
+
+## 工作区引用与参考图
+
+- `@<workspace>/prompts/instruction.md` 是告诉模型去哪里读文件的文本标记。它不会自动展开正文或附带图片。在策略工作目录可用 `Path("prompts/instruction.md")` 读取题面。
+- `prompts/task.json` 保存 `instruction`、`resources`、`image_paths`、`generation` 和可选的 `scene`。`resources` 列出文件或目录的相对路径，如 `resources/item.png`。平台在题面文档中把已提到的相对路径、`./resources/…` 和带工作区前缀的路径统一写成 `<workspace>/resources/…`，未提到的文件列在 `Public references`。
+- `image_paths` 逐张列出参考图路径，按附件顺序排列。策略可直接用 `Path(name).read_bytes()` 读取原图。使用 `api.model.coding` 时，每个句柄在新尝试的首次成功交互中会自动在调用方图片之后附上参考图。使用 `api.model.call` 时按需自行传图。
+- `prompts/` 与 `resources/` 由宿主维护并只读。重置后重新读取，保存经验时只写工作区中自己的文件。
 
 ## 提示词文件与任务约束
 
@@ -35,25 +87,19 @@ python plugin/RoboRSIBench/core/prompts/compose.py plugin/RoboRSIBench/config/pr
 
 ## 模型输入构造
 
-`Policy.build_inputs` 整理任务材料、观测和上次工具回执，不发送模型请求。可在 `decide` 中通过 `await self.build_inputs(observation)` 调用。
+在 `interact()` 内按需收集平台文档、任务资料和现场观测。参考图和现场图分开标注，重置后重新读取。
 
 ```python
-async def build_inputs(self, observation):
-    api = self.interface
-    docs = api.load_platform_prompts()
-    info = await api.task_info()
-    manifest, references = await api.call("resource.images")
-    messages = self.prompt_adapter.messages(
-        observation, purpose="decision", previous_result=self.last_result
-    )
-    return docs, info, messages, manifest, references
-```
+api = self.api
+import json
+from pathlib import Path
 
-- `api.load_platform_prompts()` 同步返回按文件名索引的五份文本。`await api.task_info()` 对应 `task.info`，返回当前 `instruction`、`resources`、`policy_available_keys` 等信息。
-- `resource.images` 返回参考图清单和二进制附件。按顺序配对 `manifest["images"]` 与 `references`。没有参考图时列表为空。实况图来自本轮 `images`，按 `observation["attachments"]` 配对。向多模态模型分别标注题目参考图和现场图。
-- `observation["prompts"]` 含平台给出的 `system`、`task` 等文本。默认决策视图还会加入 `decision` 提示。`messages` 生成两条文本消息。`system` 说明规则和工具，`user` 的 JSON 包含题面、当前观测和传入的上一次结果。图像通过模型的图像通道单独传输。
-- 需要分工时可用 `purpose="role", role_instructions="..."` 指定子角色，例如让复核者逐项列出证据和未知项。`purpose="finalize"` 仅在练习收尾时可用。可查看[消息组装](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.py)和[策略提示词](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/prompts.yml)。
-- 用 `generation` 区分尝试。同一代可缓存题面和参考图。重置后丢弃旧帧引用、目标位置和计划，重新加载题面、资源和观测。同一 `seed` 也可能对应不同的 `generation`。
+docs = {p.name: p.read_text(encoding="utf-8") for p in Path("prompts").glob("*.md")}
+info = json.loads(Path("prompts/task.json").read_text(encoding="utf-8"))
+references = [Path(name).read_bytes() for name in info["image_paths"]]
+state = (await api.read(["exam/prompts", "exam/step_budget", "exam/frame"])).result
+print(info["instruction"], state["exam/step_budget"])
+```
 
 ## 内置策略的角色提示词
 
@@ -61,8 +107,8 @@ async def build_inputs(self, observation):
 
 | 阶段 | 提示词与输入 | 输出和去向 |
 | --- | --- | --- |
-| 练习提出方法 | `practice.propose` 读取当前观测、已评分的方法和笔记 | 提出一个包含观察线索、动作和验证方式的短方案。模型返回文本 `FINISH` 时，策略将它转换为 `finish` 工具调用 |
-| 练习执行 | `practice.act` 读取方案、最新观测、上次回执和笔记 | 每轮选择一个工具。可选的 `notes` 写入 `practice-notes.txt`。结算后，`on_tool_result` 把 `procedure`、`closed_by`、`score` 追加到 `experience.json`，清空当前方案，回到提出方法这一步 |
+| 练习提出方法 | `playground.propose` 读取当前观测、已评分的方法和笔记 | 提出一个包含观察线索、动作和验证方式的短方案。模型返回文本 `FINISH` 时，策略将它转换为 `finish` 工具调用 |
+| 练习执行 | `playground.act` 读取方案、最新观测、上次回执和笔记 | 每轮选择一个工具。可选的 `notes` 写入 `playground-notes.txt`。结算后，`on_tool_result` 把 `procedure`、`closed_by`、`score` 追加到 `experience.json`，清空当前方案，回到提出方法这一步 |
 | 考试规划 | `exam.plan` 读取本种子的第一帧、继承的方法和笔记 | 选择适用经验并调整方案。没有适用经验时，直接根据当前观测制定计划 |
 | 考试执行 | `exam.act` 使用计划、笔记、当前观测和上次回执 | 每轮返回一个 `{"tool": "...", "args": {}}`。根据证据调整动作，最终声明 `done` 或 `give_up` |
 

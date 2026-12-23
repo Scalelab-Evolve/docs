@@ -31,6 +31,15 @@ roborsibench run --config plugin/RoboRSIBench/config/supermarket.yml --target A1
 
 `--protocol` 选择内置协议和场景配置。`all` 按 Zero-shot、Direct、Transfer 的顺序依次运行三个协议，每个协议依次运行超市、厨房和实验室。九组评测各自创建独立的策略快照、工作区和报告。评测期间应保持策略源码和配置不变。使用外部模型服务时，须在启动评测前[手动启动服务](/zh/docs/roborsibench/service-setup)。
 
+<Diagram lang="zh" title="运行全部协议时，如何定位一组评测的结果？" chart={`
+flowchart TD
+    A["roborsibench run<br/>--protocol all"] --> S["依次运行三个协议<br/>Zero-shot → Direct → Transfer"]
+    S --> B["每个协议按顺序运行<br/>supermarket → kitchen → lab"]
+    B --> D["每组独立目录<br/>例如 direct/kitchen"]
+    D --> P["plan.json<br/>任务与输入版本"]
+    D --> R["report.json<br/>种子结果与得分"]
+`} />
+
 **计划预览。** 以下命令只解析配置和生成任务图，不启动仿真或模型。
 
 ```bash
@@ -52,7 +61,7 @@ roborsibench run --protocol all --policy "$policy_dir" \
 | 指定考试目标 | 在 `--scene` 后添加 `--target B1`。Transfer 要求目标具有前置任务，调度器会展开依赖 |
 | 仅预检场景 | 将 `run` 替换为 `preflight`，移除 `--policy "$policy_dir"`，使用独立输出目录 |
 
-每次启动使用新的输出目录。`--protocol` 与 `--config`、`--from-preflight` 分开使用。未指定 `--protocol` 时沿用单场景配置的调度规则。`practice_only` 仅生成练习节点，不能用于执行 Direct 的考试阶段。
+每次启动使用新的输出目录。`--protocol` 与 `--config`、`--from-preflight` 分开使用。未指定 `--protocol` 时沿用单场景配置的调度规则。`playground.only` 仅生成练习节点，不能用于执行 Direct 的考试阶段。
 
 **结果与恢复。** 每组评测的输出位于 `<输出目录>/<协议>/<场景>/`。`plan.json` 记录节点及输入版本，`report.json` 中的 `exam_scoring` 记录盲考结果。`inspect` 和 `resume` 接收具体场景目录，例如 `runs/all-protocols/direct/kitchen`。中断后，`resume` 只恢复该组评测，尚未启动的组可通过 `--protocol` 和 `--scene` 单独启动。
 

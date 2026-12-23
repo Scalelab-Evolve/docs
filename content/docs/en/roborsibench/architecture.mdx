@@ -1,5 +1,5 @@
 ---
-title: "Architecture and lifecycle"
+title: "Components and interaction sequence"
 description: "Follow a node from scheduling through sandboxed execution and submission."
 ---
 
@@ -11,7 +11,7 @@ The `roborsibench run` command starts an evaluation with the following component
 | --- | --- | --- |
 | Exam Server | Evaluation run | Schedule task nodes, advance simulation, manage budgets and experience versions, run Check and aggregate results |
 | Exam Client | One Playground session or exam seed | Connect to the server, apply the sandbox, load `agent.py` and run the policy |
-| Policy | Current client process | Access authorized operations through `self.interface`, run the decision loop and submit results |
+| Policy | Current client process | Access authorized operations through `self.api`, run the decision loop and submit results |
 | External model service | Independent operator-managed process | Load model weights, handle policy inference requests and return results |
 
 <Diagram lang="en" title="Processes and sandbox boundaries" chart={`
@@ -19,7 +19,7 @@ flowchart TB
     S["Exam Server<br/>Schedule · Simulate<br/>Score · Version"]
     G["Host Codex gateway<br/>model.call · model.coding"]
     subgraph C["Exam Client · Policy sandbox"]
-        API["PolicyClient · self.interface"]
+        API["PolicyClient · self.api"]
         P["agent.py · Policy"]
         K["Codebase<br/>agent.py · ports.json"]
         W["Workspace<br/>Memory + task inputs"]
@@ -53,7 +53,7 @@ sequenceDiagram
     C->>S: Connect request and receipt channels
     C->>C: Apply sandbox
     C->>P: Import agent.py and create Policy
-    P->>S: handshake / observe.configure
+    P->>S: Automatic handshake
     S-->>P: Phase and observation grants
     loop Until retry or submission
         P->>S: Read task and observations
@@ -64,7 +64,7 @@ sequenceDiagram
     end
     alt Playground
         opt Retry
-            P->>S: done / give_up
+            P->>S: done / give_up / reset
             S-->>P: Score and restart the observation loop
         end
         P->>S: Save experience and submit finish
@@ -76,6 +76,6 @@ sequenceDiagram
     S->>C: Reap processes and archive records
 `} />
 
-The diagram shows voluntary submission. In the Playground, `done` or `give_up` restarts the scene and resumes the observation loop in the same process without reloading `agent.py`. When the action budget is exhausted, the server sends a `finalizing` event and the client enters [finalization](/en/docs/roborsibench/submission).
+After a playground attempt the same process can read the new scene. At the step limit, use the error receipt to [submit](/en/docs/roborsibench/submission).
 
 [Trace workspace versions](/en/docs/roborsibench/inheritance) · [Explore external service lifecycles](/en/docs/roborsibench/services)

@@ -1,0 +1,106 @@
+---
+title: "Reset, declare and submit"
+description: "Distinguish closing an attempt, freezing playground work and ending an exam seed."
+---
+
+## Settlement parameters and results
+
+The first three rows apply to `done`, `give_up` and `reset`. Each example represents a separate branch.
+
+| Parameter | Type and meaning |
+| --- | --- |
+| `seed_mode` | `"same"` reuses the seed. `"random"` needs a different playground seed in the pool. Use `"same"` in exam, where no new attempt starts |
+| `include_settled_attempt` | `bool`. Only playground accepts `True`. Enable it to preserve evidence across resets |
+| `reason` | Optional `str` explaining the declaration. Playground retries do not retain this explanation. Supply the final reason to `finish` |
+| `declaration_source` | `"agent"` for a policy decision, `"adapter"` for a fallback without an autonomous claim. Exam `done` and exam review accept agent declarations only |
+
+- In playground, `response.result` holds the settled score as `int | float` or, with details enabled, `{"generation": int, "seed": int, "score": number}`. The scene has already reset when the response arrives. Workspace and remaining budget persist.
+- Exam `done` and `give_up` return `{"submitted": True}` without a score. Return from the loop. Normal settlement advances about one second of control frames for stability checks. Exam review uses the frozen scene.
+
+During normal execution, `done()`, `give_up()` and playground `reset()` advance about one simulated second for stability. The host counts `max(1, round(control_hz or 30))` control frames, for example 15 at 15 Hz. These frames cost no action steps. Exam review after step exhaustion settles on the frozen frame.
+
+## api.done
+
+```text
+async api.done(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+Declare completion. The final Check still determines whether the exam task passed. In playground retain the settled `generation` to support a later submission.
+
+```python
+# After verifying the goal from public evidence
+if api.phase == "playground":
+    attempt = (await api.done(include_settled_attempt=True)).result
+    print(attempt["generation"], attempt["score"])
+else:
+    await api.done(reason="Verified the goal in the final image.")
+```
+
+## api.give_up
+
+```text
+async api.give_up(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+Abandon the attempt. Playground settles and restarts. Exam ends this seed.
+
+```python
+result = (await api.give_up(seed_mode="same", reason="Target could not be verified.")).result
+```
+
+## api.reset
+
+```text
+async api.reset(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+) -> Response
+```
+
+Playground only. Settle and restart without making a success or failure declaration. Discard cached frames and refresh assignment, resources, keys and observations.
+
+```python
+if api.phase == "playground":
+    previous = (await api.reset(include_settled_attempt=True)).result
+    current = (await api.read(["exam/generation", "exam/seed", "exam/step_budget"])).result
+    print(previous["generation"], current["exam/generation"])
+```
+
+## api.finish
+
+```text
+async api.finish(
+    *,
+    status: str | None = None,
+    generation: int | None = None,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+Available during playground and its review window. Ends the node immediately and returns `{"submitted": True}`. No extra stability frames run. Use `await self.submit(...)` to save experience before finishing.
+
+- `status` is `"done"`, `"give_up"` or `None`. Omitting it makes no claim. In that case omit `generation` and do not specify source `"agent"`.
+- `generation: int | None` defaults to the current attempt. A recorded attempt from zero through the current generation is valid. See above for `reason` and `declaration_source`.
+
+```python
+if api.phase == "playground":
+    settled = (await api.give_up(include_settled_attempt=True)).result
+    result = (await api.finish(status="give_up", generation=settled["generation"])).result
+    assert result["submitted"]
+```
+
+[Compare playground and exam submission](/en/docs/roborsibench/submission)

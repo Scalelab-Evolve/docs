@@ -22,7 +22,7 @@ description: "创建一个无需模型的 agent.py，执行一次动作，交卷
 
 ## 最小策略示例
 
-下文统一使用 Playground（练习）和 Exam（盲考）。代码中的 `observation["phase"]` 分别返回 `"practice"` 和 `"exam"`。
+下文统一使用 Playground（练习）和 Exam（盲考）。代码中的 `self.api.phase` 分别返回 `"playground"` 和 `"exam"`。
 
 以下命令在 `runs/` 下创建策略目录并输出其路径。示例用于验证观测读取、动作执行和结果提交。预期结果为评测流程正常结束，任务未完成。
 
@@ -33,28 +33,48 @@ cat > "$policy_dir/agent.py" <<'PY'
 from pathlib import Path
 from plugin.RoboRSIBench.policy.base_policy import BasePolicy
 
-class Policy(BasePolicy):
-    async def decide(self, observation, images):
-        if self.last_result is None and "action" in observation["tools"] and observation.get("qpos"):
-            return {"tool": "action", "args": {"qpos": observation["qpos"], "steps": 1}}
-        if observation["phase"] == "practice":
-            return {"tool": "finish", "args": {"status": "give_up"}}
-        return {"tool": "give_up", "args": {"seed_mode": "same"}}
+from plugin.RoboRSIBench.policy.base_policy import ToolError
 
-    async def finalize(self):
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        q = f"robot/{api.robot_name}/qpos"
+        data = (await api.read([q, "exam/step_budget"])).result
+        try:
+            await api.action(qpos=data[q][0].tolist(), steps=1)
+        except ToolError as exc:
+            if exc.reply["code"] != "STEP_LIMIT":
+                raise
+            if api.phase == "playground":
+                return await self.submit("give_up")
+        if api.phase == "exam":
+            return await api.give_up()
+        result = (await api.give_up(include_settled_attempt=True)).result
+        return await self.submit("give_up", generation=result["generation"])
+
+    async def submit(self, *args, **kwargs):
         path = Path("playground-count.txt")
         count = int(path.read_text()) if path.exists() else 0
         path.write_text(str(count + 1))
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
+        return await super().submit(*args, **kwargs)
 PY
 echo "$policy_dir"
 ```
 
-策略在首帧将当前关节位置保持一个控制步，下一轮结束尝试。练习阶段将计数写入工作区，调用 `finish` 并明确传入 `status="give_up"`，考试阶段提交 `give_up`。示例重写了考试收尾回调，以避免触发基类的默认模型复核。
+保持当前关节位置一个控制步，随后放弃尝试。练习在 `submit()` 中写入计数并交卷。盲考直接返回 `give_up()` 的结果。
 
 ## 单任务测试
+
+<Diagram lang="zh" title="首次运行 A1 时，如何确认策略已接通？" chart={`
+flowchart TD
+    A["策略目录<br/>agent.py"] --> R["roborsibench run"]
+    B["单种子配置<br/>policy-smoke.yml"] --> R
+    R --> H["握手后读取关节位置"]
+    H --> M["保持一个控制步<br/>再发 give_up"]
+    M --> I["roborsibench inspect"]
+    I --> V["运行结果<br/>completed · used = 1"]
+    I --> S["任务结果<br/>success = false"]
+`} />
 
 **测试配置。** `runs/policy-smoke.yml` 继承超市任务配置，仅保留考试种子 `2234` 并关闭录制。以下命令会覆盖同名文件。若该路径已有自定义配置，请使用其他文件名并同步修改后续命令。
 
@@ -63,8 +83,9 @@ mkdir -p runs
 cat > runs/policy-smoke.yml <<'YAML'
 defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
 exam:
-  recording: {enabled: false}
-  exam_seeds: [2234]
+  seeds: [2234]
+
+recording: {enabled: false}
 YAML
 ```
 

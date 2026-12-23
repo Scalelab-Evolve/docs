@@ -3,26 +3,50 @@ title: "Actions and receipts"
 description: "Distinguish policy tools from native requests and reconcile actions using request IDs and frame references."
 ---
 
-In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+## Verify one control step
 
-## Actions and receipts
+Call `api.action` inside `interact()`. Hold for one step and read the terminal frame.
 
-Send a joint target as `{"tool": "action", "args": {"qpos": q, "steps": 1}}`. Supply `q` as a list ordered by `joint_names`, in radians for revolute joints and metres for prismatic joints.
-
-A matching boolean `valid_mask` selects a subset of joints. A sequence of shape `[T, D]` supplies T control frames.
-
-For native control groups, use `args.groups` instead of top-level `args.qpos`. Use `chassis/twist` only when advertised by the mobile robot. Velocities are in metres per second and radians per second. Velocity targets can persist. Send zero velocity to stop.
-
-```json
-{"tool":"action","args":{"groups":{"chassis":{"action_type":"twist","values":[0,0]}},"steps":1}}
+```python
+api = self.api
+key = f"robot/{api.robot_name}/qpos"
+q = (await api.read(key)).result
+receipt = (await api.action(qpos=q[0].tolist(), steps=1)).result
+print(receipt["executed_steps"], receipt["budget_after"])
+end = (await api.read(key, ref=receipt["observation_ref"])).result
 ```
 
-| Name | Arguments and availability |
-| --- | --- |
-| `move_ee` | Return it only if listed in the `tools` passed to `decide`. Choose an `arm`, an absolute environment-frame `pose` as `[x,y,z,w,qx,qy,qz]` with position in meters, `gripper` from 0 closed to 1 open, and optional `steps`. The [adapter](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/adapter.py) converts it to `action`. Use native tools when calling `api.call` directly |
-| `navigation.map` | Send `{}` to get metadata and a PNG of the explored area. The default loop stores map attachments in `self.navigation_images` separately from live camera images |
-| `navigation.velocity` | Supply body-frame `vx`, `wz` and a positive integer `steps`. Set `wz=0` to drive straight or `vx=0` to turn in place. Check `velocity_limits` and observe again after stopping |
-| `await api.call(tool, args)` | Returns `(result, media)`. The type of `result` depends on the tool. Playground settlement returns a numeric progress score by default |
+## Arm and base control
+
+Choose exactly one of `qpos` and `groups`. Check `view/description` for joint order and groups. The staged example translates the local `move_ee` tool to action arguments. Custom loops can compute joint targets with [robot.plan_ee](/en/docs/roborsibench/api-action#apirobotplan_ee) then send them through `api.action`.
+
+<Diagram lang="en" title="From control targets to one action interface" chart={`
+flowchart TD
+    Q["Joint positions"] --> J["qpos"]
+    E["EE pose"] -->|Plan first| K["api.robot.plan_ee"]
+    E -->|Native EE group| G["groups"]
+    K -->|Solved| G
+    B["Base velocity"] --> T["chassis / twist"]
+    T --> G
+    J --> A["api.action"]
+    G --> A
+    A --> R["Check executed steps<br/>Read end-frame ref"]
+    style A fill:#e0f5ed,stroke:#489b82
+`} />
+
+Drive straight or turn in place on each mobile base frame. Check limits, stop explicitly and read the map again. Velocity can persist during reasoning and reads.
+
+```python
+if "navigation.map" in (await api.read("exam/tools")).result:
+    info = (await api.navigation.map()).result
+    w = min(0.1, info["velocity_limits"]["angular_rad_s"])
+    await api.action(groups={"chassis": {"action_type": "twist", "values": [0, w]}}, steps=2)
+    await api.action(groups={"chassis": {"action_type": "twist", "values": [0, 0]}})
+    response = await api.navigation.map()
+    info, maps = response.result, response.attachments
+```
+
+[Action parameters and receipts](/en/docs/roborsibench/api-action) · [Request status and errors](/en/docs/roborsibench/api-runtime)
 
 ## Action receipt fields
 
@@ -33,16 +57,30 @@ For native control groups, use `args.groups` instead of top-level `args.qpos`. U
 | `start_frame`, `end_frame` | First and last frame of the action interval |
 | `observation_ref` | Reference for reading the observation at action completion |
 
-The `read_keys` argument selects additional observations at action completion. Simulation may advance during inference. Use current evidence for subsequent decisions.
+By default, `capture_ref=True` saves the authorized observations at action completion. Use `(await api.read(keys, ref=receipt["observation_ref"])).result` to retrieve specific fields. Set `capture_ref=False` to skip the capture and storage cost on ordinary actions. Budget exhaustion still freezes a review frame.
 
 ## Tool errors
 
-The default loop stores tool errors in `self.last_result`. In a custom loop, import `ToolError` from `plugin.RoboRSIBench.core.interface.wire` and handle errors according to `exc.reply["code"]`.
+Import `ToolError` from `plugin.RoboRSIBench.policy.base_policy` and handle `exc.reply["code"]` inside `interact()`.
+
+When an action was sent and the receipt channel is available, look up the original request. The lookup does not repeat the action.
+
+<Diagram lang="en" title="What if the action outcome is uncertain?" chart={`
+flowchart TD
+    S["Keep the original request_id"] --> Q["api.request.status"]
+    Q -->|pending| P["Wait and query again"]
+    P --> Q
+    Q -->|completed| C["Check errors and executed steps"]
+    Q -->|unknown / expired| U["Execution is uncertain"]
+    C --> V["If still readable, inspect<br/>the scene before deciding"]
+    U --> V
+    style U fill:#fff1df,stroke:#c58a45
+`} />
 
 | Error code or condition | Handling |
 | --- | --- |
 | `PERMISSION_DENIED` | Narrow the request to the current phase, authorized keys and cameras |
 | `FRAME_EXPIRED` | Read a fresh frame and verify the target again. Discard the old reference |
-| `STEP_LIMIT` | Some frames may have executed. Check the receipt and wait for finalization without resending |
+| `STEP_LIMIT` | Check executed steps and finish using the frozen frame |
 | `SCENE_READ_ONLY` | The scene is frozen. Review the evidence and declare an outcome |
-| Action sent with uncertain outcome | Keep the original `request_id` and check `await api.request_status(req)` (`request.status`). Observe again if still uncertain to avoid repeating the action |
+| Action sent with uncertain outcome | Check `await api.request.status(exc.response.id)` (`request.status`). Observe again if still uncertain to avoid repeating the action |

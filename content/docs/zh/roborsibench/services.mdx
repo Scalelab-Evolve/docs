@@ -1,5 +1,5 @@
 ---
-title: "服务与端口管理"
+title: 启动第三方服务
 description: "由操作者在独立 Python 环境中启动推理进程。策略从沙盒发起请求，评测服务端不代启动。"
 ---
 
@@ -40,3 +40,5 @@ sequenceDiagram
 ## 端口变更与恢复
 
 同一轮评测应保持 `ports.json` 不变。变更端口后，重启服务并从新输出目录启动评测。恢复旧评测时，服务仍需监听旧快照中的端口。
+
+下一步先运行 [SAM 双终端示例](/zh/docs/roborsibench/service-setup) 或直接[检查运行时访问键](/zh/docs/roborsibench/observations)。每次外部推理请求用 [api.model.request](/zh/docs/roborsibench/api-model#apimodelrequest) 记录。

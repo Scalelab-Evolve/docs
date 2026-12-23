@@ -1,0 +1,115 @@
+---
+title: "BasePolicy / SimplePolicy"
+description: "Policy entry points, interaction and submission."
+---
+
+## run_policy
+
+```text
+async run_policy(
+    policy_type: type[BasePolicy],
+    socket_path: str | Path | None = None,
+    *,
+    connection: socket.socket | None = None,
+    receipt_connection: socket.socket | None = None,
+    policy_config: dict | None = None,
+) -> None
+```
+
+Pass a `BasePolicy` subclass and either `socket_path: str | Path` or a connected `connection: socket.socket`. Optional `receipt_connection` is a separate connected receipt socket and `policy_config` is a dictionary. The platform calls this runner to construct, handshake, run and close. Returns `None`.
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import run_policy
+
+async def custom_runner(Policy, socket_path):
+    await run_policy(Policy, socket_path)
+```
+
+## BasePolicy
+
+```text
+BasePolicy(api: PolicyClient)
+```
+
+Abstract class. The runner passes a connected client to the subclass. Call server methods on `self.api` and read settings from `self.policy_config: dict`. Only `interact()` is abstract.
+
+## self.handshake
+
+```text
+async self.handshake() -> tuple[str, ...]
+```
+
+The runner calls this before `interact()`. It returns `self.api.policy_available_keys`. Select paths directly from this attribute.
+
+## self.interact
+
+```text
+async self.interact() -> Any
+```
+
+Called once per playground node or exam seed. The policy owns reads, inference, actions, retries and submission. The runner ignores the return value. This example reads the instruction and gives up.
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        print((await api.read("exam/instruction")).result)
+        if api.phase == "exam":
+            return await api.give_up()
+        attempt = (await api.give_up(include_settled_attempt=True)).result
+        return await self.submit("give_up", generation=attempt["generation"])
+```
+
+## self.read_kinematics
+
+```text
+async self.read_kinematics(arm: str) -> dict
+```
+
+This policy helper calls `(await self.api.read("view/kinematics")).result` and selects the arm from `models`. A missing model raises `ValueError` and an unauthorized read raises `ToolError`.
+
+Read one serial arm model while running. Requires the `kinematics` grant. `arm: str` is a published arm name such as `"left"` without an `_ee` suffix.
+
+Returns a `dict`. `joint_names: list[str]` gives chain order. `lower` and `upper` are parallel lists of numbers with `None` for unbounded limits. Each `segments` row holds a 4×4 origin transform, joint type, axis vector or `None`, and joint index. `gripper` maps finger joint names to closed and open endpoints.
+
+```python
+arm = await self.read_kinematics("left")
+print(list(zip(arm["joint_names"], arm["lower"], arm["upper"], strict=True)))
+```
+
+## self.submit
+
+```text
+async self.submit(
+    status: str | None = None,
+    *,
+    generation: int | None = None,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+Call explicitly at the end of a playground node. Parameters follow [api.finish](/en/docs/roborsibench/api-submit#apifinish). Returns `{"submitted": True}`. Choose `"done"`, `"give_up"` or `None` for `status`. Supply the settled `generation` across resets. Override this method to save experience.
+
+```python
+from pathlib import Path
+
+async def submit(self, *args, **kwargs):
+    Path("experience.txt").write_text(self.notes, encoding="utf-8")
+    return await super().submit(*args, **kwargs)
+```
+
+## SimplePolicy
+
+```text
+SimplePolicy(api: PolicyClient)
+async SimplePolicy.interact(self) -> Response | None
+```
+
+Extends `BasePolicy` and opens one `api.model.open(agent="codex", sandbox="read-only")` session. Each turn uses `api.read` and `api.model.coding` to choose an action or declaration. Playground submits the settled `generation`. An exam ends with `done` or `give_up`. Returns a receipt or `None` on exam wall timeout. Save the import below as `agent.py` and configure hosted Codex.
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import SimplePolicy as Policy
+```

@@ -1,0 +1,53 @@
+---
+title: "实例：验证观测权限"
+description: "用无模型策略检查 A1 实际开放的键、关节位置和头部相机图像。"
+---
+
+先按[配置文件与观测权限](/zh/docs/roborsibench/observation-config)创建 `runs/observe-a1.yml`，在主仓根目录运行下方命令。
+
+策略在 A1 盲考中读取一帧，打印权限和数组形状，再以 `give_up` 结束。它不会调用模型或驱动机器人。
+
+```bash
+probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
+cat > "$probe/agent.py" <<'PY'
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        print("KEYS", sorted(api.policy_available_keys), flush=True)
+        print("TASK_KEYS", [k for k in api.policy_available_keys if k.endswith("/result")], flush=True)
+
+        q = f"robot/{api.robot_name}/qpos"
+        rgb = "sensor/head_camera/rgb"
+        data = (await api.read(["exam/frame", q, rgb])).result
+        print("FRAME", data["exam/frame"], "QPOS", data[q].shape,
+              "RGB", data[rgb].shape, flush=True)
+        await api.give_up()
+PY
+
+trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
+roborsibench run --config runs/observe-a1.yml --target A1 \
+  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$trial/eval"
+cat "$trial/eval/exam-A1-0/agent-0.log"
+```
+
+`KEYS` 包含以下 A1 盲考路径，实际机器人名称以运行结果为准。
+
+```text
+exam/frame
+exam/instruction
+exam/phase
+exam/prompts
+exam/simulation_time_s
+exam/step_budget
+exam/tools
+robot/robot/embodiment
+robot/robot/qpos
+sensor/head_camera/rgb
+view/description
+```
+
+`TASK_KEYS []` 表示没有公开的 `/result` 读数。`QPOS` 和 `RGB` 的首维均为 1。

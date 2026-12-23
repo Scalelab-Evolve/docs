@@ -1,0 +1,106 @@
+---
+title: "重置、声明与提交"
+description: "分清结束一次尝试、冻结练习工作区和结束一个盲考种子。"
+---
+
+## 结算参数与返回类型
+
+`done`、`give_up` 和 `reset` 共用前三行参数规则。以下每个示例表示单独的分支。
+
+| 参数 | 类型与含义 |
+| --- | --- |
+| `seed_mode` | `"same"` 重用当前种子，`"random"` 从练习池换一个种子，要求存在不同种子。盲考用 `"same"`，结束后不重开 |
+| `include_settled_attempt` | `bool`，仅练习能传 `True`。需要跨重置保存证据时启用 |
+| `reason` | 可选 `str`，用于解释声明。练习重试的结果记录不保留这段理由，在 `finish` 时传入最终说明 |
+| `declaration_source` | `"agent"` 表示自主判断，`"adapter"` 为适配器兜底，不计自主声明。盲考 `done` 和考试复核只允许自主声明 |
+
+- 练习时 `response.result` 默认为刚结束的尝试得分 `int | float`。开启详情后返回 `{"generation": int, "seed": int, "score": number}`。收到响应时已重置，工作区和剩余预算保留。
+- 盲考 `done` 和 `give_up` 的 `response.result` 为 `{"submitted": True}`，不返回分数。收到后退出当前循环。运行中结算通常先推进约一秒控制帧以检查稳定性，考试复核直接使用冻结场景。
+
+运行中的 `done()`、`give_up()` 和练习 `reset()` 都推进约 1 秒仿真检查稳定性。控制帧数为 `max(1, round(control_hz or 30))`，例如 15 Hz 对应 15 帧。这些帧不消耗动作步数。盲考步数耗尽后在冻结帧上复核，直接结算。
+
+## api.done
+
+```text
+async api.done(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+声明已完成。盲考仍由最终 Check 验证。练习中若要把该次尝试作为交卷依据，请保留其 `generation`。
+
+```python
+# After verifying the goal from public evidence
+if api.phase == "playground":
+    attempt = (await api.done(include_settled_attempt=True)).result
+    print(attempt["generation"], attempt["score"])
+else:
+    await api.done(reason="Verified the goal in the final image.")
+```
+
+## api.give_up
+
+```text
+async api.give_up(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+放弃本次尝试。练习时结算并重开，盲考结束当前种子。
+
+```python
+result = (await api.give_up(seed_mode="same", reason="Target could not be verified.")).result
+```
+
+## api.reset
+
+```text
+async api.reset(
+    *,
+    seed_mode: str = 'same',
+    include_settled_attempt: bool = False,
+) -> Response
+```
+
+仅练习使用。结算后重开场景，不作完成或放弃声明。重新获取题面、资源、可读键和观测，清空策略中的旧帧缓存。
+
+```python
+if api.phase == "playground":
+    previous = (await api.reset(include_settled_attempt=True)).result
+    current = (await api.read(["exam/generation", "exam/seed", "exam/step_budget"])).result
+    print(previous["generation"], current["exam/generation"])
+```
+
+## api.finish
+
+```text
+async api.finish(
+    *,
+    status: str | None = None,
+    generation: int | None = None,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+仅练习运行期与收尾期可用。立即结束节点，`response.result` 为 `{"submitted": True}`。`finish` 不推进稳定性检查。策略通过 `await self.submit(...)` 先封装经验再交卷。
+
+- `status` 为 `"done"`、`"give_up"` 或 `None`。省略表示不作自主声明，不能同时指定 `generation` 或来源 `"agent"`。
+- `generation: int | None` 默认指当前尝试。可引用 0 到当前代数之间已记录的尝试。`reason`、`declaration_source` 同上。
+
+```python
+if api.phase == "playground":
+    settled = (await api.give_up(include_settled_attempt=True)).result
+    result = (await api.finish(status="give_up", generation=settled["generation"])).result
+    assert result["submitted"]
+```
+
+[对照练习与盲考的交卷流程](/zh/docs/roborsibench/submission)

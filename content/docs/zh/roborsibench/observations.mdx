@@ -1,64 +1,73 @@
 ---
-title: "读取观测与图像"
-description: "在授权范围内选择字段、相机与附件，按帧引用读取配套数据。"
+title: "运行时访问键"
+description: "从本次授权发现路径，读取同一帧的状态、图像、预算和任务读数。"
 ---
 
-以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+## 从授权到实测
 
-[配置观测权限与允许键](/zh/docs/roborsibench/observation-config)
-
-## 观测和决策
-
-每一轮，`BasePolicy` 调用 `await self.decide(observation, images)`。返回一个含 `tool` 和 `args` 的字典。基类发送请求，下一轮在 `self.last_result` 中提供回执或错误。第一轮该值为 `None`。
-
-| 输入 | 使用方法 |
-| --- | --- |
-| `phase`、`instruction`、`tools` | 读取当前阶段、目标和可用工具。只使用当前公开的工具与观测。 |
-| `joint_names`、`qpos`、`action_types` | 按公开关节顺序构造目标，先确认当前机器人提供哪些控制组、类型和维度。 |
-| `step_budget` | 检查 `limit`、`used`、`remaining`。执行一个控制帧扣一步。读观测和推理期间仿真仍可推进，实际用时仍计入时限。 |
-| `attachments`、`images` | 按相同下标配对，依据 `camera`、`field`、`format` 解码。默认优先读取头部 RGB。可用 `self.granted_observation` 查看授权范围。 |
-
-**位置控制示例。** `predict` 由策略实现，输入为当前观测和按相机名称索引的 RGB 数据，输出为按 `joint_names` 排列的单帧位置目标。该片段仅演示动作生成，完整策略还需实现终止判定。
+握手后，`api.policy_available_keys` 列出所有可读路径，包括机器人、传感器、任务读数和 `exam/*` 元数据。通过 `(await api.read("exam/tools")).result` 查询可调用的工具。
 
 ```python
-async def decide(self, observation, images):
-    rgb = {
-        meta["camera"]: data
-        for meta, data in zip(observation.get("attachments", []), images, strict=True)
-        if meta["field"] == "rgb"
-    }
-    q = await self.predict(observation, rgb)
-    return {"tool": "action", "args": {"qpos": q, "steps": 1}}
+api = self.api
+print(api.policy_available_keys)
+q = f"robot/{api.robot_name}/qpos"
+keys = ["exam/frame", "exam/tools", "exam/step_budget"]
+keys.extend(k for k in (q, "sensor/head_camera/rgb", "sensor/head_camera/depth",
+                       "sensor/scanner/result") if k in api.policy_available_keys)
+frame, ref = (await api.read(keys, capture_ref=True)).result
+for k in keys:
+    v = frame[k]
+    print(k, (v.shape, v.dtype) if hasattr(v, "shape") else v)
 ```
 
-## 相机选择与同帧读取
+## 元数据
 
-在本地配置中用 `policy.params` 传入自定义参数，通过 `self.policy_config.get("params", {})` 读取。`policy.rollout_observation` 配置默认循环的 `fields` 和 `include`。在 `policy.observation.sensors` 授予相机通道，调用 `self.observe(cameras=...)` 时再选择本帧的视角。配置和策略目录中都不要存放凭据。
+| 路径 | 返回值 |
+| --- | --- |
+| `exam/phase` | `"playground"` 或 `"exam"` |
+| `exam/frame` | `int`，控制帧号 |
+| `exam/simulation_time_s` | `float`，仿真秒数 |
+| `exam/instruction`, `exam/prompts` | 任务文本 `str` 和提示词 `dict` |
+| `exam/tools` | `list[str]`，随阶段变化 |
+| `exam/step_budget` | `dict`，整型 `limit`、`used`、`remaining` |
+| `exam/seed`, `exam/generation` | 仅练习，种子和尝试编号均为 `int` |
 
-`read_view` 优先读取头部相机的 RGB 图像。若该视角不可用，则选择首个可用的 RGB 视角。没有可用图像时仅读取状态。`task_keys` 选择任务额外公开的数据，可从结果的 `task_observations` 中读取。
+## 原生数据与派生视图
+
+以下是常见路径。将占位符替换为当前名称，先确认授权。原生数组第一维为环境，当前策略只拿到一行。
+
+| 路径 | 内容 |
+| --- | --- |
+| `robot/<robot>/qpos`, `qvel`, `target_qpos` | 关节位置、速度和位置目标，形状 `[1,D]` |
+| `robot/<robot>/link/<link>/pose`, `robot/<robot>/chassis/pose` | 授权时可读取连杆和底盘的原生位姿。实际连杆名称以当前授权列表为准 |
+| `view/description` | 关节名、动作组和控制周期。机器人原生描述见 `robot/<robot>/embodiment` |
+| `view/arms`, `view/chassis`, `view/kinematics` | 已授权的机械臂、底盘和运动学视图，返回字典 |
+| `sensor/<name>/rgb`, `sensor/<name>/depth` | RGB 为 `uint8 [1,H,W,3]`，深度按传感器形状返回。RGBD 同帧请求这两个键 |
+| `view/camera/<name>` | 相机标定视图。原生标定键包括 `intrinsic_matrices`、`pos_w`、`quat_w_world` |
+| `sensor/scanner/result` | 扫码任务公开的读数。用 `self.api.policy_available_keys` 发现其他任务键 |
+
+## 使用原始附件
+
+<Diagram lang="zh" title="先读同帧数据，再用引用获取该帧的附件" chart={`
+sequenceDiagram
+    participant P as Policy
+    participant H as 评测宿主
+    P->>H: read(keys, capture_ref=True)
+    H->>H: 整批校验并固定字段
+    H-->>P: 同帧数据与 ref
+    Note over P,H: 仿真可以继续推进
+    P->>H: read(keys, ref=ref, encoded=True)
+    H-->>P: packet, blobs
+    P->>P: 按每项的 index 取附件
+`} />
 
 ```python
-async def read_view(self):
-    grant = self.granted_observation
-    rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
-    head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
-    camera = head or next(iter(rgb), None)
-    return await self.observe(
-        fields=[key for key in ("description", "qpos") if key in grant["fields"]],
-        cameras={camera: ["rgb"]} if camera else {},
-        include=["images", "step_budget"],
-        task_keys=self.task_observation_keys(),
-    )
+response = await api.read(keys, ref=ref, encoded=True)
+packet, blobs = response.result, response.attachments
+for key, item in packet["items"].items():
+    if "index" in item:
+        payload = blobs[item["index"]]
+        print(key, item["format"], len(payload))
 ```
 
-本地 A1 示例收到的附件描述为 `{"camera":"head_camera","field":"rgb","shape":[480,640,3],"format":"png"}`。实际尺寸与相机名由当前任务决定。按 `format` 解码，RGB 的 PNG 可用 `PIL.Image.open(io.BytesIO(data))`，深度的 NPY 可用 `numpy.load(io.BytesIO(data), allow_pickle=False)`。使用相机参数时匹配同一帧、同一相机的 `camera_info`。
-
-| 调用 | 结果与用途 |
-| --- | --- |
-| `obs, images = await self.observe(...)` | 基类通过 `observation.read` 组装一帧，可传 `task_keys`。不传选择参数时使用默认配置 |
-| `obs, media = await api.observe(include=["step_budget"])` | 直接请求 `observe`。需要额外任务键时使用上一行或按键读取 |
-| `budget = await api.read("exam/step_budget")` | 读一个键直接得到值。先从 `api.policy_available_keys` 确认可读范围 |
-| `data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)` | 按键列表一次取得同帧字典及引用，后续用 `await api.read("exam/frame", ref=ref)` 回读该帧 |
-| `packet, blobs = await api.read(keys, encoded=True)` | 保留原始响应和二进制附件，适合自行解码 |
-
-[在交互循环中使用 read_view](/zh/docs/roborsibench/interaction)
+同一批请求对应同一帧。两次独立读取之间仿真可以推进。复用引用时只请求已固定字段。重置后重新读取工作区文件与新帧。详见 [read 的返回形式](/zh/docs/roborsibench/api-read#apiread)。

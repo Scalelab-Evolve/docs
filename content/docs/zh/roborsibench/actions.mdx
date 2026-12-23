@@ -3,24 +3,50 @@ title: "动作、回执与错误"
 description: "区分策略工具和原生请求，用 request_id 和帧引用确认动作执行结果。"
 ---
 
-以下示例中的 `api` 指 `Policy` 实例的 [`self.interface`](/zh/docs/roborsibench/client)。
+## 先用一个控制步核对动作
 
-## 动作与回执
+在 `interact()` 中直接调用 `api.action`。下例保持关节位置一个控制步，回读执行终帧。
 
-单帧关节目标使用 `{"tool": "action", "args": {"qpos": q, "steps": 1}}`。`q` 是按 `joint_names` 排列的数值列表，旋转关节用弧度，移动关节用米。部分关节控制可传同形布尔 `valid_mask`。一段轨迹可用 `[T, D]` 的目标数组，长度决定动作步数。
-
-原生控制组通过 `args.groups` 提交，与顶层 `args.qpos` 二选一。仅在任务开放移动底盘时使用 `chassis/twist`，速度单位为米每秒和弧度每秒。速度目标可能持续生效，停车时显式发送零速度。
-
-```json
-{"tool":"action","args":{"groups":{"chassis":{"action_type":"twist","values":[0,0]}},"steps":1}}
+```python
+api = self.api
+key = f"robot/{api.robot_name}/qpos"
+q = (await api.read(key)).result
+receipt = (await api.action(qpos=q[0].tolist(), steps=1)).result
+print(receipt["executed_steps"], receipt["budget_after"])
+end = (await api.read(key, ref=receipt["observation_ref"])).result
 ```
 
-| 名称 | 参数和使用条件 |
-| --- | --- |
-| `move_ee` | 仅当 `decide` 收到的 `tools` 包含它时可返回。`arm` 选机械臂，`pose` 是环境坐标系中的绝对位姿 `[x,y,z,w,qx,qy,qz]`，位置用米，`gripper` 从 0 闭合到 1 张开，可指定 `steps`。[适配器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/adapter.py)将它转换为 `action`。直接调用 `api.call` 时使用原生工具 |
-| `navigation.map` | 传 `{}` 获取已探索区域的元数据和地图 PNG。默认循环将地图附件保存在 `self.navigation_images`，与实况相机图分开 |
-| `navigation.velocity` | 传 `vx`、`wz` 和正整数 `steps`。按车体坐标系直行时令 `wz=0`，原地转向时令 `vx=0`。检查 `velocity_limits`，停车后再次观察 |
-| `await api.call(tool, args)` | 返回 `(result, media)`。`result` 的类型取决于工具，练习结算默认返回数值型进度分 |
+## 控制机械臂和底盘
+
+`qpos` 与 `groups` 二选一。用 `view/description` 核对关节顺序和动作组。`move_ee` 是分阶段示例策略的本地工具，适配器将其转换为动作参数。自定义循环可用 [robot.plan_ee](/zh/docs/roborsibench/api-action#apirobotplan_ee) 先求关节目标，再通过 `api.action` 下发。
+
+<Diagram lang="zh" title="从控制目标到统一的动作入口" chart={`
+flowchart TD
+    Q["关节位置"] --> J["qpos"]
+    E["末端位姿"] -->|先求解| K["api.robot.plan_ee"]
+    E -->|原生末端组| G["groups"]
+    K -->|求解成功| G
+    B["底盘速度"] --> T["chassis / twist"]
+    T --> G
+    J --> A["api.action"]
+    G --> A
+    A --> R["核对已执行步数<br/>读取终帧引用"]
+    style A fill:#e0f5ed,stroke:#489b82
+`} />
+
+移动底盘每帧只允许直行或原地转向。先查限速，显式停车，停车后重新读图。速度目标可能在推理和读图期间持续生效。
+
+```python
+if "navigation.map" in (await api.read("exam/tools")).result:
+    info = (await api.navigation.map()).result
+    w = min(0.1, info["velocity_limits"]["angular_rad_s"])
+    await api.action(groups={"chassis": {"action_type": "twist", "values": [0, w]}}, steps=2)
+    await api.action(groups={"chassis": {"action_type": "twist", "values": [0, 0]}})
+    response = await api.navigation.map()
+    info, maps = response.result, response.attachments
+```
+
+[动作参数与回执](/zh/docs/roborsibench/api-action) · [请求状态和错误](/zh/docs/roborsibench/api-runtime)
 
 ## 动作回执字段
 
@@ -31,16 +57,30 @@ description: "区分策略工具和原生请求，用 request_id 和帧引用确
 | `start_frame`、`end_frame` | 动作开始帧和结束帧 |
 | `observation_ref` | 动作结束时的观测引用，可用于回读该帧 |
 
-请求参数 `read_keys` 指定动作结束时附带返回的观测项。推理期间仿真可能继续推进，后续决策应基于有效观测。
+动作默认使用 `capture_ref=True`，在结束帧保存已授权的观测。回执只带帧引用，使用 `(await api.read(keys, ref=receipt["observation_ref"])).result` 读取所需字段。若无需回读，传 `capture_ref=False` 可省去普通动作的采集与存储开销。预算耗尽时仍会保存复核帧。
 
 ## 工具错误处理
 
-默认循环将工具错误写入 `self.last_result`。自定义循环可从 `plugin.RoboRSIBench.core.interface.wire` 导入 `ToolError`，根据 `exc.reply["code"]` 处理异常。
+从 `plugin.RoboRSIBench.policy.base_policy` 导入 `ToolError`，根据 `exc.reply["code"]` 在 `interact()` 中处理异常。
+
+如果动作已发出且回执通道仍可用，先查询原请求。查询不会再次执行动作。
+
+<Diagram lang="zh" title="动作发出后没有收到确定结果怎么办？" chart={`
+flowchart TD
+    S["保留原 request_id"] --> Q["api.request.status"]
+    Q -->|pending| P["稍后再查，避免重发"]
+    P --> Q
+    Q -->|completed| C["核对错误码<br/>和已执行步数"]
+    Q -->|unknown / expired| U["无法确认是否执行"]
+    C --> V["场景可读时<br/>重新观测后决策"]
+    U --> V
+    style U fill:#fff1df,stroke:#c58a45
+`} />
 
 | 错误码或状态 | 处理方式 |
 | --- | --- |
 | `PERMISSION_DENIED` | 对照当前阶段、授权键和相机，缩小请求范围 |
 | `FRAME_EXPIRED` | 重新取帧并核对目标，放弃过期引用 |
-| `STEP_LIMIT` | 部分动作可能已执行。核对回执，等待收尾通知，避免重发 |
+| `STEP_LIMIT` | 核对已执行步数，根据冻结帧收尾 |
 | `SCENE_READ_ONLY` | 场景已冻结，只复核证据并作声明 |
-| 动作已发送但未收到确定结果 | 保留原 `request_id`，通过 `await api.request_status(req)`（`request.status`）查询。结果不明时先观察现场，避免重复执行 |
+| 动作已发送但未收到确定结果 | 通过 `await api.request.status(exc.response.id)`（`request.status`）查询。结果不明时先观察现场，避免重复执行 |

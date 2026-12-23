@@ -1,5 +1,5 @@
 ---
-title: "架构与生命周期"
+title: "组件架构与交互时序"
 description: "从服务端调度到客户端交卷，追踪策略在哪个进程运行、何时进入沙盒。"
 ---
 
@@ -11,7 +11,7 @@ description: "从服务端调度到客户端交卷，追踪策略在哪个进程
 | --- | --- | --- |
 | 评测服务端（Exam Server） | 整次评测 | 调度任务节点、推进仿真、管理预算与经验版本、执行 Check 并汇总结果 |
 | 评测客户端（Exam Client） | 一个练习会话或一个考试种子 | 建立通信通道、启用沙盒、加载 `agent.py` 并运行策略 |
-| 策略（Policy） | 当前客户端进程 | 通过 `self.interface` 访问授权接口，执行决策循环并提交结果 |
+| 策略（Policy） | 当前客户端进程 | 通过 `self.api` 访问授权接口，执行决策循环并提交结果 |
 | 外部模型服务 | 由操作者独立管理 | 加载模型权重，接收策略发出的推理请求并返回结果 |
 
 <Diagram lang="zh" title="进程与沙盒边界" chart={`
@@ -19,7 +19,7 @@ flowchart TB
     S["Exam Server<br/>调度 · 仿真 · 评分 · 版本"]
     G["宿主 Codex 网关<br/>model.call · model.coding"]
     subgraph C["Exam Client · 策略沙盒"]
-        API["PolicyClient · self.interface"]
+        API["PolicyClient · self.api"]
         P["agent.py · Policy"]
         K["Codebase<br/>agent.py · ports.json"]
         W["Workspace<br/>可写经验 · 只读题面"]
@@ -53,7 +53,7 @@ sequenceDiagram
     C->>S: 连接请求与回执通道
     C->>C: 启用沙盒
     C->>P: 导入 agent.py，创建 Policy
-    P->>S: handshake / observe.configure
+    P->>S: 自动握手
     S-->>P: 当前阶段、观测权限
     loop 直至决定重试或交卷
         P->>S: 读取题面与观测
@@ -64,7 +64,7 @@ sequenceDiagram
     end
     alt Playground
         opt 继续练习
-            P->>S: done / give_up
+            P->>S: done / give_up / reset
             S-->>P: 结算进度，重置场景，回到观测
         end
         P->>S: 保存经验并提交 finish
@@ -76,6 +76,6 @@ sequenceDiagram
     S->>C: 回收进程，归档记录
 `} />
 
-策略主动交卷时，客户端按图示流程退出。练习阶段调用 `done` 或 `give_up` 后，场景自动重置，当前进程继续执行观测循环，`agent.py` 不会重新加载。若动作步数耗尽，服务端发送 `finalizing` 事件，客户端转入[收尾流程](/zh/docs/roborsibench/submission)。
+练习结束一次尝试后，原进程可继续读取新场景。动作耗尽步数时，策略根据错误回执[完成提交](/zh/docs/roborsibench/submission)。
 
 [追踪工作区版本](/zh/docs/roborsibench/inheritance) · [了解独立服务的生命周期](/zh/docs/roborsibench/services)

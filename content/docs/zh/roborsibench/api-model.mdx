@@ -1,0 +1,185 @@
+---
+title: "模型网关与用量计量"
+description: "选择单次推理、持续编程会话或 Responses 请求，为独立服务登记实际调用。"
+---
+
+## 选择调用方式
+
+宿主网关对 `call`、`coding` 和 `responses` 自动计量。示例需要已配置网关，可能产生模型费用。只对策略自行调用的独立服务使用 `attempt` 或手动配对的 `begin` 与 `report`。
+
+下表是默认 Codex 网关识别的选项。`role`、`model`、`effort` 为非空字符串，分别用于角色归因、模型名和推理强度。后两项省略时使用宿主默认值。`images` 是按顺序传入的字节序列。
+
+## api.model.call
+
+```text
+async api.model.call(
+    *,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+发起独立推理，每轮自行提供上下文。
+
+| `**options` | 要求 |
+| --- | --- |
+| `text`, `system`, `prompts` | `text: str` 为用户正文。`prompts: dict` 的 `system: str` 优先于顶层 `system: str`。省略 `text` 时将参数字典编码为 JSON 正文，可含 `observation` 等可序列化上下文 |
+| `response_format` | `"text"` 返回 `str`，`"json"` 返回解析后的 JSON 值。有 `text` 默认前者，否则默认后者 |
+| `timeout_s`, `no_retry` | 秒数 `0 < t <= 3600`，默认 600。`no_retry: bool=False`，默认最多尝试 4 次 |
+| `role`, `model`, `effort` | 角色默认 `"native"`。`images` 传 PNG 字节 |
+
+```python
+goal = (await api.read("exam/instruction")).result
+summary = (await api.model.call(text=goal, system="List observable success criteria.",
+                               response_format="text", role="planner")).result
+```
+
+## api.model.open
+
+```text
+async api.model.open(
+    *,
+    role: str = 'policy',
+    agent: str = 'codex',
+    **settings,
+) -> Response
+```
+
+创建当前客户端独享的编程会话，`response.result` 为 `handle: str`。`agent` 仅支持 `"codex"`。`role` 默认 `"policy"`。`**settings` 只接受 `model`、`effort`、`sandbox`。权限为 `"workspace-write"`（默认）或 `"read-only"`。同一节点练习重置后可续用，节点结束后失效。
+
+```python
+handle = (await api.model.open(role="reviewer", sandbox="read-only")).result
+```
+
+## api.model.coding
+
+```text
+async api.model.coding(
+    *,
+    prompt: str,
+    handle: str | None = None,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+`prompt: str` 非空。传入上一步的 `handle: str` 可续聊，省略时创建一次性调用。每个句柄同时只允许一个请求。公开参考图在新尝试首次成功使用该句柄时随输入图像附上。
+
+| `**options` | 要求 |
+| --- | --- |
+| `agent`, `role`, `model`, `effort`, `sandbox` | 仅无句柄时可传，类型同 `open`。使用句柄时在创建时设置 |
+| `system`, `subdir` | 系统指令 `str`。工作目录 `str` 须为工作区内已存在的相对目录，默认根目录 |
+| `readonly_paths` | `list[str]`，沙盒中额外只读的工作区顶层文件或目录名。须已存在，不可为符号链接 |
+| `timeout_s` | 秒数 `0 < t <= 28800`，默认 1800，受阶段剩余时间约束 |
+| `stop_on_finalizing` | `bool=False`。启用时须传句柄，进入复核时结束当前轮。运行中的 6000 步练习使用 `playground.coding_timeout_s` 作为该模式时限，普通调用取两种时限的较小值 |
+| `mcp_url`, `mcp_name`, `mcp_tool_timeout_s` | 可选本地端点 `http://127.0.0.1:<port>/mcp/`，端口 1–65535。名称匹配 `^[a-z][a-z0-9_-]{0,31}$`，默认 `rpent`。工具超时 `(0,28800]` 秒，默认 240，向上取整 |
+
+返回 `dict`，通常有 `returncode: int | None`、`timed_out: bool`、`output`、`stdout`、`stderr` 文本及可选 `failure_kind`。普通超时检查 `timed_out`、`code="TIMEOUT"` 和 `timeout_scope="model_turn"`。阶段中断可能抛出 `ToolError`。
+
+```python
+turn = (await api.model.coding(handle=handle, prompt="Read prompts/instruction.md and summarize the goal.",
+                              timeout_s=120)).result
+if not turn["timed_out"] and turn["returncode"] == 0:
+    print(turn["output"])
+```
+
+## api.model.responses
+
+```text
+async api.model.responses(
+    *,
+    images: Sequence[bytes] = (),
+    **options,
+) -> Response
+```
+
+向宿主提交 Responses 请求，返回 `{"status": int, "body": ...}`，调用者检查 HTTP 状态及响应内容。宿主开启流式请求并合并事件。
+
+- `body: dict` 要含 `input: str | list`。另一种传输方式为 `body_json_attachment=True`，同时省略 `body`，在 `images` 中传唯一一份 UTF-8 JSON 字节，最多 32 MiB。
+- `headers: dict[str,str]` 仅转发无换行的 `session_id`、`conversation_id`。`model`、`role`、`effort` 含义同上，角色默认 `native`，已有 `body.reasoning.effort` 优先。
+- `timeout_s` 默认 900 秒，范围 `(0,3600]`。`max_retries: int=8` 实际表示总尝试次数，限定在 1–10。`no_retry=True` 只发一次。
+
+```python
+reply = (await api.model.responses(body={"input": "List two checks for a stable grasp."}, no_retry=True)).result
+print(reply["status"], reply["body"])
+```
+
+## api.model.request
+
+```text
+api.model.request(*, role: str, model: str) -> ModelRequest
+```
+
+为一次外部推理创建计量对象。`role` 是调用角色，`model` 是模型名称，均为最多 256 字符的非空字符串。同步创建对象时 SDK 自动生成逻辑请求 ID，此时不会发送请求或计费。每次独立推理创建新对象，同一次推理重试时复用原对象。
+
+## request.attempt
+
+```text
+request.attempt() -> AsyncContextManager[dict]
+```
+
+每次实际发送进入一次上下文。SDK 从 1 开始自动编号，调用 `model.begin` 登记，退出时调用 `model.report`。正常退出记为 `completed`，异常记为 `failed`，取消记为 `cancelled`。可在返回的字典中填入已知的 `usage` 和 `provider_request_id`，格式见下方 `api.model.report`。策略负责调用服务和决定是否重试，在上下文外捕获异常。以下示例使用策略提供的 `provider`，超时后最多重试一次。
+
+```python
+request = api.model.request(role="vision", model="local-sam")
+for retry in range(2):
+    try:
+        async with request.attempt() as report:
+            result = await provider.segment(png)
+            if result.get("id"):
+                report["provider_request_id"] = result["id"]
+        break
+    except TimeoutError:
+        if retry:
+            raise
+```
+
+## api.model.begin
+
+```text
+async api.model.begin(*, request_id: str, role: str, model: str, attempt: int = 1) -> Response
+```
+
+仅手动计量时使用这对底层方法。`request_id` 为非空字符串，最长 256 字符。同一逻辑请求重试时沿用该 ID，`attempt` 从 1 递增。使用 `request.attempt()` 时由 SDK 完成登记和上报。
+
+手动计量的第一步，在实际发送前登记。首次返回 `{"recorded": True, "status": "pending"}`。同一标识重复登记返回已有状态。
+
+```python
+from uuid import uuid4
+
+identity = dict(request_id=uuid4().hex, role="vision", model="local-sam", attempt=1)
+ack = (await api.model.begin(**identity)).result
+```
+
+## api.model.report
+
+```text
+async api.model.report(
+    *,
+    request_id: str,
+    role: str,
+    model: str,
+    status: str,
+    attempt: int = 1,
+    **details,
+) -> Response
+```
+
+`status: str` 限 `completed`、`failed`、`cancelled`。返回 `{"recorded": True, "status": status}`。`**details` 的有效字段如下。
+
+- `provider_request_id: str | None` 最长 256 字符。
+- `usage: dict` 只允许 `input_tokens`、`output_tokens`、`cached_input_tokens`、`reasoning_tokens`。值为非负整数或 `None`。未知值可省略。
+
+```python
+try:
+    result = await provider.segment(png)
+except BaseException as exc:
+    import asyncio
+    status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+    await api.model.report(**identity, status=status)
+    raise
+else:
+    await api.model.report(**identity, status="completed", usage=result.get("usage") or {})
+```
+
+[启动第三方服务并验证计量](/zh/docs/roborsibench/service-setup)

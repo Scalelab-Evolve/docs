@@ -33,6 +33,15 @@ roborsibench run --config plugin/RoboRSIBench/config/supermarket.yml --target A1
 
 `--protocol` selects the built-in protocol and scene configurations. `all` runs Zero-shot, Direct and Transfer in sequence. Each protocol evaluates the supermarket, kitchen and laboratory in that order.
 
+<Diagram lang="en" title="Where are results stored when running all protocols?" chart={`
+flowchart TD
+    A["roborsibench run<br/>--protocol all"] --> S["Run protocols in order<br/>Zero-shot → Direct → Transfer"]
+    S --> B["For each protocol, run the scenes in order<br/>supermarket → kitchen → lab"]
+    B --> D["One directory per group<br/>e.g. direct/kitchen"]
+    D --> P["plan.json<br/>Tasks and input versions"]
+    D --> R["report.json<br/>Seed results and scores"]
+`} />
+
 Each of the nine campaigns has its own policy snapshot, workspace and report. Keep the source and configuration unchanged throughout the batch. If the policy uses external models, [start the services manually](/en/docs/roborsibench/service-setup) before evaluation.
 
 **Plan preview.** This command resolves configuration and builds task graphs without starting simulation or invoking models.
@@ -58,7 +67,7 @@ roborsibench run --protocol all --policy "$policy_dir" \
 | Specific exam target | Add `--target B1` with `--scene`. Transfer requires a target with prerequisites. The scheduler expands its dependencies |
 | Scene preflight only | Replace `run` with `preflight`, omit `--policy "$policy_dir"` and select a separate output directory |
 
-Use a fresh output directory for each invocation. Use `--protocol` separately from `--config` and `--from-preflight`. Omitting `--protocol` preserves the single-scene configuration's scheduling rules. `practice_only` schedules Playground nodes only and cannot run the exam phase of Direct.
+Use a fresh output directory for each invocation. Use `--protocol` separately from `--config` and `--from-preflight`. Omitting `--protocol` preserves the single-scene configuration's scheduling rules. `playground.only` schedules Playground nodes only and cannot run the exam phase of Direct.
 
 **Results and recovery.** Each campaign writes to `<output>/<protocol>/<scene>/`. The `plan.json` file records nodes and input versions. The `exam_scoring` field in `report.json` contains exam outcomes.
 

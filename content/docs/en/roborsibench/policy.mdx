@@ -1,48 +1,47 @@
 ---
-title: "Startup and hooks"
-description: "Choose a BasePolicy hook and understand how PolicyClient negotiates access."
+title: "Evaluation lifecycle"
+description: "Connect a policy from protocol selection through workspace submission."
 ---
 
-**All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host. [Model calls and usage](/en/docs/roborsibench/models)
+## Integration steps
 
-## Initialization and handshake
-
-| Stage | Runtime behavior | Integration requirements |
-| --- | --- | --- |
-| Scheduling | [PolicyWorker](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/exam/worker.py) prepares the workspace from the node's input version and runs `python -P -m plugin.RoboRSIBench.policy.runner` | `--runtime-launcher` selects the simulation launcher. The client runner loads the policy entry point |
-| Client initialization | Connect to the server, apply the sandbox, import `agent.py` and instantiate `Policy(client)` | Overrides of `__init__` must call `super().__init__(interface)` first. Observation grants are available after the handshake |
-| Handshake complete | [run_policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/__init__.py) calls `policy.run()`, which runs `interact()` while listening for host events | Read `self.interface.phase` or `observation["phase"]` to identify the Playground (`practice`) and Exam (`exam`) phases |
-| First observation | The default loop follows `observe → decide → tool call` | Read the task, check permissions and remaining steps, then decide whether to request inference |
-
-## Policy methods and hooks
-
-| Integration requirement | Interface and behavior |
+| Step | Expected result |
 | --- | --- |
-| Return one decision per observation | Override `async decide(self, observation, images)`. The base class loops, translates and dispatches decisions |
-| Record tool results | Implement the synchronous `on_tool_result(self, observation, tool, args, result)` callback for successful tool calls in the default loop |
-| Custom observation, action and retry scheduling | Override `async interact(self)` and call `self.interface` directly. Retain `BasePolicy.run()` to receive phase changes |
-| Save Playground experience or review evidence at the exam limit | Implement `async finalize(self)` and `async on_exam_finalizing(self, notice)` respectively, as described in [submission and scoring](/en/docs/roborsibench/submission) |
+| [Lifecycle](/en/docs/roborsibench/architecture) | Identify playground nodes and isolated exam seeds |
+| [Configuration](/en/docs/roborsibench/observation-config) | Select tasks, budgets, permissions and default frame contents |
+| [Workspace initialization](/en/docs/roborsibench/workspace) | Start from read-only code and load inherited files and [platform prompts](/en/docs/roborsibench/prompts) |
+| [Start third-party services](/en/docs/roborsibench/services) | Start and probe any services before launching the policy |
+| [Runtime keys](/en/docs/roborsibench/observations) | Read authorized data from one frame, [act](/en/docs/roborsibench/actions) and check receipts |
+| [Reset and submit](/en/docs/roborsibench/submission) | Submit playground files and declare an outcome per exam seed |
 
-During initialization, `handshake()` calls `configure_observation({})` (`observe.configure`) to obtain observation grants. Subsequent requests select subsets of the `fields` and `cameras` in `self.granted_observation` without renegotiating access. In the examples, `api` denotes `self.interface`, an instance of [PolicyClient](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py).
+Use the [model-free example](/en/docs/roborsibench/quickstart) to test setup, then try the [custom loop](/en/docs/roborsibench/interaction). See the [API Reference](/en/docs/roborsibench/client) for signatures, argument types and results.
 
-## Decision loop within an attempt
+## One policy invocation
 
-1. **Observe.** Identify the target, terminal conditions and continuous constraints. Read the available views, joint state and tool list.
-2. **Act.** Submit one target or a control sequence. Check the executed frame count in the receipt. Simulation can advance during both execution and inference.
-3. **Verify.** Compare a fresh observation with the task constraints. Continue, retry during the Playground phase or submit a result. The hidden Check, live score and success flag are unavailable during the attempt.
+Each playground node or exam seed starts a policy instance. The runner handles the handshake and calls `interact()` once. The policy controls the loop and may read multiple times, run a model, send an action and read again. Only actions spend action steps. Inference and waiting still cost wall time.
 
-For supermarket B1, verification covers the drink's identity, clearance from the cooler, grasp stability and the upright position of the remaining drinks. Gripper closure alone cannot establish these conditions.
+<Diagram lang="en" title="From construction to submission" chart={`
+flowchart TD
+    A["Create Policy(api)"] --> H["Automatic handshake()"]
+    H --> I["Enter interact()"]
+    I --> R["api.read observations and budget"]
+    R --> M["Policy reasoning and API calls"]
+    M --> D{"Next step"}
+    D -->|Observe again| R
+    D -->|Act| X["api.action"]
+    X -->|Receipt| R
+    X -->|STEP_LIMIT| F["Policy reviews frozen evidence"]
+    D -->|End attempt| T["api.done or api.give_up"]
+    T -->|Playground retry| R
+    T -->|Submit playground| S["submit saves experience and calls api.finish"]
+    T -->|Exam| E["End seed"]
+    F -->|Playground| S
+    F -->|Exam| T
+`} />
 
-In the Playground, use `done` to claim completion or `give_up` to abandon an attempt. The server restarts the scene automatically. Use `finish` to submit the full session. [Submission and scoring](/en/docs/roborsibench/submission)
+## Choose a policy
 
-[Configure observation permissions and keys](/en/docs/roborsibench/observation-config)
+- Subclass `BasePolicy` and implement `interact()`. Use `self.api` for communication. To persist experience, write files in `submit()` before calling `super().submit(...)`.
+- Try `SimplePolicy` for a working Codex example. It reuses a session, reads observations and translates model replies into actions. Model calls may incur charges.
 
-## Interface reference in execution order
-
-See the [Server–Client API](/en/docs/roborsibench/client) for request arguments and return types.
-
-1. [Read instructions and build inputs](/en/docs/roborsibench/prompts)
-2. [Select observations and read images](/en/docs/roborsibench/observations)
-3. [Call a model and record usage](/en/docs/roborsibench/models)
-4. [Send actions and inspect receipts](/en/docs/roborsibench/actions)
-5. [Settle an attempt or publish experience](/en/docs/roborsibench/submission)
+The runner closes the connection after `interact()` returns. Complete [submission](/en/docs/roborsibench/submission) before returning. Disconnection interrupts requests and the runner reports the error.

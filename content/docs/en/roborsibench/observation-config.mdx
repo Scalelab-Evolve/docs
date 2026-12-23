@@ -1,18 +1,189 @@
 ---
-title: Observation permissions and keys
+title: Configuration and grants
 description: Restrict robot fields and sensor channels for supermarket A1 and verify the keys and image delivered to your policy.
 ---
+
+## Complete default configuration
+
+This single file expands the supermarket and policy defaults. Save it as `runs/supermarket-defaults.yml` in the repository root. Lines starting with `#` show optional settings omitted by default.
+
+```yaml
+environment:
+  runtime:
+    runtime_manager:
+      device_capacity: 1
+
+playground:
+  steps_limit: 6000
+  coding_timeout_s: 18000
+  seeds: [100, 101, 102, 103, 104, 105]
+  only: false
+  roots_first: false
+  root_checkpoints: {}
+  # sequences: [[A1, A2]]
+  # order: [A1, A2]
+  # before_exams: [A1]
+
+exam:
+  steps_limit: 2000
+  wall_seconds: 18000
+  seeds: [2234, 2235]
+  separate_seeds: false
+
+finalize_seconds: 300
+wall_seconds: null
+tick_hz: null
+tools: [action, navigation.map, done, give_up, reset, finish]
+model_env: []
+gpus: ["0"]
+runtimes_per_gpu: 1
+gpu_runtime_slots: {}
+gpu_reserve_mib: 0
+planner_preflight: false
+fail_fast: false
+full_trace: false
+recording:
+  enabled: true
+  live_preview: false
+  every_n_steps: 1
+  # python: /path/to/lerobot/bin/python
+experience_only: false
+workspace_experience: false
+compose_experience: false
+
+policy:
+  path: ../plugin/RoboRSIBench/policy/base_policy
+  params: {}
+  cuda: false
+  read_paths: []
+  read_path_envs: []
+  observation:
+    # fields: [description, qpos, target_qpos, qvel, arms, chassis, kinematics]
+    sensors:
+      "*_camera": [rgb, depth, calibration]
+      scanner: [result]
+  rollout_observation:
+    # fields: [description, qpos, arms, chassis, kinematics]
+    include: [step_budget, images]
+
+tasks:
+  A1: {id: supermarket.A_get_drink, parents: []}
+  A2: {id: supermarket.A_sort_drinks, parents: []}
+  A3: {id: supermarket.A_restock_shelf, parents: []}
+  A4: {id: supermarket.A_transfer_crate, parents: []}
+  A5: {id: supermarket.A_scan_checkout, parents: []}
+  B1: {id: supermarket.B_get_drink, parents: [A1, A2]}
+  B2: {id: supermarket.B_rotate_shelf_stock, parents: [A3]}
+  B3: {id: supermarket.B_scan_inventory, parents: [A2, A3, A4, A5]}
+  C1: {id: supermarket.C_get_dated_product, parents: [B1, B2]}
+  C2: {id: supermarket.C_open_freezer_get_drink, parents: [B1, B3]}
+
+prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
+```
+
+## Configuration fields
+
+### Environment and inheritance
+
+`environment.runtime.runtime_manager.device_capacity` sets runtime manager capacity per device, default 1. Registered tasks supply control rate, sensors and physics settings. To shorten the expanded file, list presets in `defaults` and position local overrides with `_self_`.
+
+### Phases and shared settings
+
+| Setting | Meaning |
+| --- | --- |
+| `playground.steps_limit` | Action steps shared across attempts in one playground node. |
+| `playground.coding_timeout_s` | Interactive coding timeout in a 6000-step playground node, 1 to 28800 seconds. |
+| `exam.steps_limit` | Action budget per exam seed. |
+| `finalize_seconds` | Review seconds after step exhaustion, capped by the remaining exam wall time. |
+| `wall_seconds` | Shared wall limit. Use null for no shared limit. The shorter applicable limit wins in Exam. |
+| `exam.wall_seconds` | Wall time per exam seed in seconds, including inference and waiting. |
+| `tick_hz` | Fallback scheduler frequency in Hz when the backend supplies no control rate. |
+| `playground.seeds` | Distinct nonnegative seeds available for playground. |
+| `exam.seeds` | Individually scored seeds, distinct and disjoint from playground. |
+| `playground.only` | Schedule playground only. |
+| `exam.separate_seeds` | Start a separate runtime per exam seed. Enabled by the lab preset. |
+| `tools` | Candidate tools filtered by phase and task capabilities. |
+| `model_env` | Model environment variable names passed to the policy. Supply names only. |
+| `gpus` | Distinct GPU indices or UUIDs. |
+| `runtimes_per_gpu` | Maximum concurrent runtimes per GPU. |
+| `gpu_runtime_slots` | Per-GPU caps within the global per-GPU limit. |
+| `gpu_reserve_mib` | Memory reserved on each GPU in MiB. |
+| `planner_preflight` | Include the planner in preflight. |
+| `fail_fast` | Stop early on errors in supported preflight and scheduling paths. |
+| `full_trace` | Store detailed tool arguments, receipts and images at additional disk cost. |
+| `recording.enabled` | Record evaluation video. |
+| `recording.live_preview` | Enable live recording preview. |
+| `recording.every_n_steps` | Sampling interval. The native runtime applies the scene persistence interval. |
+| `recording.python` | Optional LeRobot interpreter path. Omit for automatic discovery. |
+| `experience_only` | Transfer experience only, using skills and lessons by default. |
+| `workspace_experience` | Use workspace experience. Requires experience_only and excludes compose_experience. |
+| `compose_experience` | Combine playground branches. Requires experience_only. |
+| `playground.roots_first` | Schedule root playground tasks first. |
+| `playground.root_checkpoints` | Map root task codes to absolute playground node paths. |
+| `playground.sequences` | Lists of distinct root tasks for serial inheritance in playground-only mode. |
+| `playground.order` | Root playground order when composing experience. |
+| `playground.before_exams` | Required root playground tasks before exams when composing experience. |
+
+### Policy and permissions `policy`
+
+| Setting | Meaning |
+| --- | --- |
+| `path` | Directory containing agent.py, relative to its declaring YAML. CLI --policy takes precedence. |
+| `params` | Custom parameter mapping passed to the policy. |
+| `cuda` | Allow the sandboxed policy to access its assigned GPU. Simulation uses gpus. |
+| `read_paths` | Additional read-only sandbox paths. |
+| `read_path_envs` | Non-secret environment variable names supplying read-only paths. |
+| `observation.fields` | Robot field allowlist. Omit to retain published fields or use an empty list to disable them. |
+| `observation.sensors` | Map sensor names or patterns to channels. Defaults permit camera RGB, depth and calibration plus scanner results. |
+| `rollout_observation.fields` | Fields requested per turn by the staged example, selected from the grant by default. |
+| `rollout_observation.include` | The example requests budget and images. Custom interact methods select keys using read. |
+
+### Robot fields
+
+| `policy.observation.fields` | Runtime data |
+| --- | --- |
+| `description` | `view/description` gives joint order, units, control period, groups, action types and velocity limits. Read `exam/instruction` for the task. |
+| `qpos`, `qvel` | `robot/<robot>/qpos` and `robot/<robot>/qvel` give measured positions and velocities. |
+| `target_qpos` | `robot/<robot>/target_qpos` holds actuator position targets in the same order and shape as `qpos`. Actual positions may lag. |
+| `arms`, `chassis` | `view/arms` and `view/chassis` return arm and base state. |
+| `kinematics` | `view/kinematics` returns `kinematics_available` and `models` indexed by arm name. Use `await self.read_kinematics(arm)` to select one model. `api.robot.plan_ee` also requires `qpos` and `arms`. |
+
+`rollout_observation` supplies default selections for staged policies without granting permissions. `SimplePolicy` and explicit `api.read(keys)` calls select keys directly.
+
+### Task graph `tasks`
+
+Codes such as `A1` match the CLI `--target` argument. Each `id` is a registered task name. The `parents` list contains prerequisite codes and is empty for roots. See the [task list](/en/docs/roborsibench/tasks) when changing scenes.
+
+### Message template `prompt_template`
+
+A file path relative to the main repository root. The host fills it for the current task and phase. See [templates, variables and workspace references](/en/docs/roborsibench/prompts).
+
+Check the graph with `roborsibench plan --config runs/supermarket-defaults.yml --target A1`. See the [single-task tutorial](/en/docs/roborsibench/quickstart) for `--runtime-launcher` and `--output`.
 
 ## From permissions to a frame
 
 Each task publishes a set of readable data. The server filters robot fields and sensor keys through `policy.observation` and returns the grant during the handshake. Each read must stay within this grant. Configuration cannot expose hidden task state.
 
+<Diagram lang="en" title="Which keys are authorized and which are returned?" chart={`
+flowchart TD
+    A["Fields and sensors exposed by the task"] --> B["Filter by<br/>policy.observation"]
+    B --> G["api.policy_available_keys"]
+    M["Phase-specific exam/* keys"] --> G
+    G --> C{"Every requested<br/>key allowed?"}
+    D["Default selection or custom read"] --> C
+    C -->|Yes| R["Return one frame"]
+    C -->|No| X["Reject the batch<br/>PERMISSION_DENIED"]
+    style R fill:#e0f5ed,stroke:#489b82
+    style X fill:#fff1df,stroke:#c58a45
+`} />
+
 | Decision | Setting or API |
 | --- | --- |
 | Permit robot fields and sensor keys | `policy.observation.fields` and `policy.observation.sensors` |
 | Select default data for each turn | `policy.rollout_observation.fields` and `include` |
-| Inspect the effective grant | `self.granted_observation` and `self.interface.policy_available_keys` |
-| Select views or extra data for one frame | `await self.observe(...)` or `await self.interface.read(...)` |
+| Which camera channels can I read? | Check `sensor/<name>/…` and `view/camera/<name>` in `api.policy_available_keys` |
+| Which paths can I pass to `read`? | `self.api.policy_available_keys` includes task readings and `exam/*` |
+| Select views or extra data for one frame | `(await self.api.read(...)).result` |
 
 ## Configure supermarket A1
 
@@ -23,8 +194,10 @@ mkdir -p runs
 cat > runs/observe-a1.yml <<'YAML'
 defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
 exam:
-  recording: {enabled: false}
-  exam_seeds: [2234]
+  seeds: [2234]
+
+recording: {enabled: false}
+
 policy:
   observation:
     fields: [description, qpos]
@@ -43,48 +216,7 @@ A new `policy.observation` block replaces inherited permissions in full. Setting
 
 ## Verify the grant without a model
 
-This policy reads one frame during the A1 exam, prints permissions and attachment details, then submits `give_up`. It makes no model calls and sends no robot actions.
-
-```bash
-probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
-cat > "$probe/agent.py" <<'PY'
-from plugin.RoboRSIBench.policy.base_policy import BasePolicy
-
-
-class Policy(BasePolicy):
-    async def interact(self):
-        api = self.interface
-        print("GRANT", self.granted_observation, flush=True)
-        print("KEYS", sorted(api.policy_available_keys), flush=True)
-        print("TASK_KEYS", self.task_observation_keys(), flush=True)
-
-        obs, images = await self.observe()
-        print("FRAME", obs["frame"], "QPOS", len(obs["qpos"]),
-              "IMAGES", len(images), flush=True)
-        print("ATTACHMENTS", obs["attachments"], flush=True)
-        await api.call("give_up", {"seed_mode": "same"})
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
-PY
-
-trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
-roborsibench run --config runs/observe-a1.yml --target A1 \
-  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
-  --output "$trial/eval"
-cat "$trial/eval/exam-A1-0/agent-0.log"
-```
-
-In the reference run, `GRANT` contains `description`, `qpos` and RGB from `head_camera`. The `KEYS` line lists four paths.
-
-```text
-robot/robot/embodiment
-robot/robot/qpos
-sensor/head_camera/rgb
-view/description
-```
-
-`TASK_KEYS []` means no extra task readings are available. `QPOS 16 IMAGES 1` means 16 joint positions and one image. `ATTACHMENTS` reports `rgb`, `png` and `[480, 640, 3]`. Check the grant again when switching tasks.
+Run the [model-free example](/en/docs/roborsibench/verify-grants) to check actual grants and the shapes of joint positions and RGB images.
 
 ## Write permission rules
 
@@ -103,26 +235,26 @@ sensors:
   scanner: [result]
 ```
 
-Switch to supermarket A5 and use a fresh output directory. Check `self.task_observation_keys()` for extra task keys. Request the scanner reading in the same frame inside `interact` when the key is available.
+Switch to supermarket A5 and use a fresh output directory. Check `self.api.policy_available_keys` for extra task keys. Request the scanner reading in the same frame inside `interact` when the key is available.
 
 ```python
 key = "sensor/scanner/result"
-if key in self.task_observation_keys():
-    obs, images = await self.observe(
-        fields=["qpos"], cameras={}, include=["step_budget"], task_keys=[key]
-    )
-    print(obs["task_observations"][key])
+if key in self.api.policy_available_keys:
+    data = (await self.api.read(["exam/frame", key])).result
+    print(data[key])
 ```
 
 ## Defaults and troubleshooting
 
-`self.observe()` prefers head RGB and falls back to the first RGB camera. Use `include: [step_budget]` to skip image attachments. For depth or a specific view, [select channels per frame](/en/docs/roborsibench/observations).
+The staged example prefers head RGB and falls back to the first RGB camera. Use `include: [step_budget]` to skip image attachments. For depth or a specific view, [select channels per frame](/en/docs/roborsibench/observations).
 
 | Symptom | What to check |
 | --- | --- |
-| Configuration rejected | Use `policy.observation.sensors`. The loader rejects the old top-level `allowed_observation` and the keys `cameras` and `ref` under `policy.rollout_observation`. |
+| Configuration rejected | Set grants in `policy.observation.sensors` and default selection in `policy.rollout_observation.fields` and `include` |
 | `PERMISSION_DENIED` | Compare the request with the grant. A single unauthorized key rejects the entire batch. |
 | Camera granted but no image | Include `images` and select an authorized RGB or depth channel. Calibration alone returns no pixels. |
-| `exam/frame` missing from `KEYS` | The server checks `exam/` metadata separately. Use `await self.interface.read("exam/frame")`. Only Playground exposes `exam/seed` and `exam/generation`. |
+| Missing `exam/frame` | Check host and SDK versions. Only playground exposes `exam/seed` and `exam/generation` |
 
 Use this custom configuration for local integration checks. Keep the prescribed configuration for official evaluations.
+
+In `interact()` use [api.read](/en/docs/roborsibench/api-read#apiread) to select the paths to read.

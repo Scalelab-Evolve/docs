@@ -1,70 +1,73 @@
 ---
-title: "Observations and images"
-description: "Select fields, cameras and attachments and keep reads aligned to one frame."
+title: "Runtime keys"
+description: "Discover granted paths and read state, images, budget and task readings from one frame."
 ---
 
-In these examples, `api` refers to [`self.interface`](/en/docs/roborsibench/client) inside `Policy`.
+## Inspect the grant
 
-[Configure observation permissions and keys](/en/docs/roborsibench/observation-config)
-
-## Observations and decisions
-
-On each turn, `BasePolicy` calls `await self.decide(observation, images)`. Return a dictionary with `tool` and `args`. The base class sends the request. The next turn receives the reply or error through `self.last_result`, initially `None`.
-
-| Input | How to use it |
-| --- | --- |
-| `phase`, `instruction`, `tools` | Read the current phase, goal and available tools. Use only the advertised tools and public observations. |
-| `joint_names`, `qpos`, `action_types` | Construct targets in the advertised joint order. Check available control groups, action types and widths for this robot. |
-| `step_budget` | Check `limit`, `used` and `remaining`. Each executed control frame costs one step. Simulation can advance during observation and inference. Both count toward the wall time limit. |
-| `attachments`, `images` | Pair them by index and decode by `camera`, `field` and `format`. The default request prefers head-camera RGB. Check `self.granted_observation` for permissions. |
-
-**Position control example.** The policy implements `predict` to accept the current observation and RGB data indexed by camera name and return a single position target in `joint_names` order.
-
-The snippet covers action generation only. A complete policy also implements termination logic.
+After the handshake, `api.policy_available_keys` lists all readable robot, sensor, task and `exam/*` metadata paths. Use `(await api.read("exam/tools")).result` to list available tools.
 
 ```python
-async def decide(self, observation, images):
-    rgb = {
-        meta["camera"]: data
-        for meta, data in zip(observation.get("attachments", []), images, strict=True)
-        if meta["field"] == "rgb"
-    }
-    q = await self.predict(observation, rgb)
-    return {"tool": "action", "args": {"qpos": q, "steps": 1}}
+api = self.api
+print(api.policy_available_keys)
+q = f"robot/{api.robot_name}/qpos"
+keys = ["exam/frame", "exam/tools", "exam/step_budget"]
+keys.extend(k for k in (q, "sensor/head_camera/rgb", "sensor/head_camera/depth",
+                       "sensor/scanner/result") if k in api.policy_available_keys)
+frame, ref = (await api.read(keys, capture_ref=True)).result
+for k in keys:
+    v = frame[k]
+    print(k, (v.shape, v.dtype) if hasattr(v, "shape") else v)
 ```
 
-## Camera selection and same-frame reads
+## Metadata
 
-Set custom parameters under `policy.params` in a local configuration and read them via `self.policy_config.get("params", {})`. Use `policy.rollout_observation` for the default `fields` and `include`. Grant camera channels in `policy.observation.sensors` and select views per frame with `self.observe(cameras=...)`. Keep credentials outside the configuration and policy directory.
+| Path | Return value |
+| --- | --- |
+| `exam/phase` | `"playground"` or `"exam"` |
+| `exam/frame` | `int` control frame |
+| `exam/simulation_time_s` | `float` simulation seconds |
+| `exam/instruction`, `exam/prompts` | Instruction `str` and prompts `dict` |
+| `exam/tools` | `list[str]` varying by phase |
+| `exam/step_budget` | `dict` with integer `limit`, `used` and `remaining` |
+| `exam/seed`, `exam/generation` | Playground-only seed and attempt number, both `int` |
 
-In a custom loop, select views as needed. This helper prefers the head camera and falls back to the first available RGB view.
+## Native values and derived views
 
-If no view is available it still reads state. Use `task_keys` for additional authorized data returned in `task_observations`.
+These are common paths. Substitute current names and check grants first. Native arrays include a leading environment dimension with one row for this policy.
+
+| Path | Contents |
+| --- | --- |
+| `robot/<robot>/qpos`, `qvel`, `target_qpos` | Joint positions, velocities and targets of shape `[1,D]` |
+| `robot/<robot>/link/<link>/pose`, `robot/<robot>/chassis/pose` | Native link and base poses when granted. Use the actual link names in the grant |
+| `view/description` | Joint names, action groups and control period. See `robot/<robot>/embodiment` for the native description |
+| `view/arms`, `view/chassis`, `view/kinematics` | Authorized arm, chassis and kinematic views as dictionaries |
+| `sensor/<name>/rgb`, `sensor/<name>/depth` | RGB is `uint8 [1,H,W,3]`. Depth follows sensor shape. Request both keys together for RGBD |
+| `view/camera/<name>` | Calibration view. Native calibration keys include `intrinsic_matrices`, `pos_w` and `quat_w_world` |
+| `sensor/scanner/result` | Scanner readings. Find task-specific keys with `self.api.policy_available_keys` |
+
+## Use encoded attachments
+
+<Diagram lang="en" title="Read a single frame and retrieve its encoded attachments" chart={`
+sequenceDiagram
+    participant P as Policy
+    participant H as Host
+    P->>H: read(keys, capture_ref=True)
+    H->>H: Authorize all keys and pin selected fields
+    H-->>P: Frame values and ref
+    Note over P,H: Simulation may advance
+    P->>H: read(keys, ref=ref, encoded=True)
+    H-->>P: packet, blobs
+    P->>P: Look up blobs by item index
+`} />
 
 ```python
-async def read_view(self):
-    grant = self.granted_observation
-    rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
-    head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
-    camera = head or next(iter(rgb), None)
-    return await self.observe(
-        fields=[key for key in ("description", "qpos") if key in grant["fields"]],
-        cameras={camera: ["rgb"]} if camera else {},
-        include=["images", "step_budget"],
-        task_keys=self.task_observation_keys(),
-    )
+response = await api.read(keys, ref=ref, encoded=True)
+packet, blobs = response.result, response.attachments
+for key, item in packet["items"].items():
+    if "index" in item:
+        payload = blobs[item["index"]]
+        print(key, item["format"], len(payload))
 ```
 
-One local A1 run returned `{"camera":"head_camera","field":"rgb","shape":[480,640,3],"format":"png"}` as an attachment descriptor. Camera names and dimensions depend on the task.
-
-Decode by `format`, using `PIL.Image.open(io.BytesIO(data))` for RGB PNGs or `numpy.load(io.BytesIO(data), allow_pickle=False)` for depth NPYs. Match `camera_info` to the same camera and frame when using calibration.
-
-| Call | Result and use |
-| --- | --- |
-| `obs, images = await self.observe(...)` | The base class assembles one frame via `observation.read` and accepts `task_keys`. Omit selection arguments for the default configuration |
-| `obs, media = await api.observe(include=["step_budget"])` | Calls `observe` directly. For extra task keys use the previous method or read by key |
-| `budget = await api.read("exam/step_budget")` | A single key returns its value. Check `api.policy_available_keys` first |
-| `data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)` | A key list yields a same-frame dictionary and a reference. Read that frame again with `await api.read("exam/frame", ref=ref)` |
-| `packet, blobs = await api.read(keys, encoded=True)` | Keep the original packet and binary attachments for custom decoding |
-
-[Use read_view in the interaction loop](/en/docs/roborsibench/interaction)
+A batch reads one frame. Simulation can advance between separate calls. Reuse a reference only for pinned fields. Refresh the workspace inputs and frame after a reset. See [read return forms](/en/docs/roborsibench/api-read#apiread).

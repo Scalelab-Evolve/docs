@@ -1,48 +1,47 @@
 ---
-title: "启动、握手与回调"
-description: "选择 BasePolicy 扩展点，了解 PolicyClient 如何获得接口权限。"
+title: "评测生命周期"
+description: "从选择协议到提交工作区，按顺序接入策略。"
 ---
 
-**使用 Codex 时必须通过评测宿主发起请求。** 绕过宿主的调用无法计入 Codex token 消耗。 [查看模型调用与计量](/zh/docs/roborsibench/models)
+## 接入顺序
 
-## 初始化与握手
-
-| 阶段 | 运行行为 | 接入要求 |
-| --- | --- | --- |
-| 服务端调度 | [PolicyWorker](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/exam/worker.py) 根据节点输入版本准备工作区，执行 `python -P -m plugin.RoboRSIBench.policy.runner` | `--runtime-launcher` 指定仿真运行时启动器。客户端启动器负责加载策略入口 |
-| 客户端初始化 | 连接服务端，启用沙盒，导入 `agent.py` 并实例化 `Policy(client)` | 重写 `__init__` 时先调用 `super().__init__(interface)`。观测权限在握手完成后可用 |
-| 握手完成 | [run_policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/__init__.py) 调用 `policy.run()`，由其并发执行 `interact()` 和事件监听 | 通过 `self.interface.phase` 或 `observation["phase"]` 识别练习（Playground，`practice`）和盲考（Exam，`exam`） |
-| 首次观察 | 默认循环执行 `observe → decide → 工具调用` | 先读题、确认权限和剩余步数，再决定是否请求外部模型 |
-
-## 策略接口与回调
-
-| 接入需求 | 接口与行为 |
+| 步骤 | 需要确认的结果 |
 | --- | --- |
-| 每轮根据观测返回一个决定 | 重写 `async decide(self, observation, images)`，由基类负责循环、翻译和发送 |
-| 记录工具执行结果 | 重写同步回调 `on_tool_result(self, observation, tool, args, result)`，处理默认循环中成功返回的工具结果 |
-| 自定义观测、动作和重试顺序 | 重写 `async interact(self)` 并直接调用 `self.interface`。保留 `BasePolicy.run()` 以接收阶段切换通知 |
-| 保存练习成果或在考试结束前复核 | 分别实现 `async finalize(self)` 和 `async on_exam_finalizing(self, notice)`，见[交卷与评分](/zh/docs/roborsibench/submission) |
+| [生命周期](/zh/docs/roborsibench/architecture) | 明确练习节点和独立盲考种子的边界 |
+| [配置文件](/zh/docs/roborsibench/observation-config) | 选择任务与预算，确定观测权限和默认取帧内容 |
+| [工作区运行初始化](/zh/docs/roborsibench/workspace) | 从只读代码启动，加载继承文件与[平台提示词](/zh/docs/roborsibench/prompts) |
+| [启动第三方服务](/zh/docs/roborsibench/services) | 需要时启动服务并做健康检查，再运行策略 |
+| [运行时访问键](/zh/docs/roborsibench/observations) | 按授权读取同帧数据，调用[动作接口](/zh/docs/roborsibench/actions)并核对回执 |
+| [重置与提交](/zh/docs/roborsibench/submission) | 练习保存经验并交卷，盲考逐种子声明 |
 
-初始化期间，`handshake()` 通过 `configure_observation({})`（`observe.configure`）获取观测授权。后续请求只能选择 `self.granted_observation` 中 `fields` 和 `cameras` 的子集，无需逐轮协商。下文以 `api` 表示 `self.interface`，其类型为 [PolicyClient](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)。
+首次运行可先用[无模型示例](/zh/docs/roborsibench/quickstart)验证环境。自定义主循环见[可运行示例](/zh/docs/roborsibench/interaction)。查签名、参数类型和返回值请用 [API Reference](/zh/docs/roborsibench/client)。
 
-## 单次尝试的决策循环
+## 一次策略运行
 
-1. **观测。** 解析目标、终止条件和全程约束，读取可用相机、关节状态及工具列表。
-2. **执行。** 提交单帧动作或控制序列，通过回执确认实际执行帧数。动作执行及模型推理期间，仿真均可能推进。
-3. **复核。** 重新观测并对照任务约束，决定继续执行、在练习中重试或提交结果。尝试进行期间无法查询隐藏的 Check、实时分数或成功标记。
+每个练习节点或盲考种子启动一个策略实例。运行器完成握手，随后调用一次 `interact()`。策略在这个协程中控制循环，可以连续读取不同数据、请求模型、执行动作，再读取结果。调用次数由策略决定。只有动作消耗动作步数，推理与等待仍占用实际时间。
 
-超市 B1 的复核项包括饮料身份、目标瓶是否完全离开冷柜、抓持稳定性以及其余饮料的直立状态。仅凭夹爪闭合无法确认上述条件。
+<Diagram lang="zh" title="从创建策略到结束本节点" chart={`
+flowchart TD
+    A["创建 Policy(api)"] --> H["自动 handshake()"]
+    H --> I["进入 interact()"]
+    I --> R["api.read 读取观测与预算"]
+    R --> M["策略推理，可调用多个 API"]
+    M --> D{"下一步"}
+    D -->|再观察| R
+    D -->|执行动作| X["api.action"]
+    X -->|回执| R
+    X -->|STEP_LIMIT| F["策略复核冻结帧"]
+    D -->|结束尝试| T["api.done 或 api.give_up"]
+    T -->|练习重试| R
+    T -->|练习交卷| S["submit 保存经验并调用 api.finish"]
+    T -->|盲考| E["种子结束"]
+    F -->|练习| S
+    F -->|盲考| T
+`} />
 
-在 Playground 中，用 `done` 声明完成，用 `give_up` 放弃本次尝试。服务端会自动重开场景。结束整项练习时使用 `finish`。 [交卷与评分](/zh/docs/roborsibench/submission)
+## 从哪个类开始
 
-[配置观测权限与允许键](/zh/docs/roborsibench/observation-config)
+- 继承 `BasePolicy`，实现 `interact()`。`self.api` 提供全部通信方法。需要继承经验时，在 `submit()` 中先写入工作区，再调用 `super().submit(...)`。
+- 直接使用 `SimplePolicy` 可跑通 Codex 示例。它复用一个模型会话，逐轮读取观测，解析模型输出并调用动作接口。模型请求可能产生费用。
 
-## 按调用顺序查阅接口
-
-各工具的参数和返回类型见 [Server–Client 交互 API](/zh/docs/roborsibench/client)。
-
-1. [读取题面与模型输入](/zh/docs/roborsibench/prompts)
-2. [选择观测并读取图像](/zh/docs/roborsibench/observations)
-3. [调用模型并记录用量](/zh/docs/roborsibench/models)
-4. [发送动作并核对回执](/zh/docs/roborsibench/actions)
-5. [结束尝试或提交经验](/zh/docs/roborsibench/submission)
+`interact()` 返回后运行器关闭连接。策略应在返回前完成[本阶段的提交](/zh/docs/roborsibench/submission)。服务断开会中断请求，由运行器报告错误。

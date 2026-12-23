@@ -5,6 +5,8 @@ description: "Evaluate how robot policies learn in the Playground, apply experie
 
 <Overview lang="en" />
 
+The development guide uses the unified API. Match the host and SDK versions before following the [integration guide](/en/docs/roborsibench/policy) or consulting the [API Reference](/en/docs/roborsibench/client).
+
 ## Evaluation flow
 
 The server expands a task graph and selects a code snapshot and workspace for each node. Zero-shot skips the Playground. Direct runs the target itself in the Playground. Transfer inherits experience from prerequisites. Each exam seed starts independently from its assigned version.
@@ -17,8 +19,8 @@ A policy may combine models, planners, controllers and memory or coordinate mult
 
 A valid exam attempt counts as a success when both conditions hold.
 
-1. The policy explicitly submits `done` based on public observations.
-2. The terminal scene passes the task evaluator (Check) at submission time.
+- The policy explicitly submits `done` based on public observations.
+- The terminal scene passes the task evaluator (Check) at submission time.
 
 Reaching the physical goal does not trigger automatic submission.
 

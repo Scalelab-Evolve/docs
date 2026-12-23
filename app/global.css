@@ -52,18 +52,18 @@ html:lang(zh) .prose { line-height: 1.92; }
 .diagram button { cursor:pointer; font-size:.82rem; color:var(--color-fd-primary); }
 .drawing, .draw-loading { background:white; color:#142c4b; padding:14px;overflow:auto; }
 .draw-loading {text-align:center;padding:40px;}
-.drawing svg {margin:auto;max-width:100% !important;height:auto;}
+.drawing svg {margin:auto;height:auto;}
 .dark .drawing {filter:invert(.91) hue-rotate(180deg);}
 .zoom { position:fixed;inset:0; width:94vw;max-width:1500px;max-height:92dvh;margin:auto;border-radius:12px;overscroll-behavior:contain;background:var(--color-fd-background); }
 .zoom::backdrop {background:#030d22ac;}
 .zoom form {position:sticky;top:12px;height:0;z-index:1;display:flex;justify-content:end;padding-right:16px;}
 .zoom button {border-radius:32px;background:var(--color-fd-secondary);height:34px;width:34px;justify-content:center;}
-.zoom .drawing svg { min-width:840px; width:100%; }
+.zoom .drawing svg { min-width:840px; width:100%; max-width:100% !important; }
 @media (max-width:580px){
  .bench-flow strong{font-size:14px;} .bench-flow small{font-size:11px;}
  .start-links {grid-template-columns:1fr;} .start-links a {padding:13px 16px;}
  .start-links a div {margin-bottom:5px;}
- .drawing svg {min-width:580px;}
+ .diagram > .drawing svg {width:580px;}
 }
 
 @media (max-width: 460px) {

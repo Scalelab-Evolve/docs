@@ -1,0 +1,100 @@
+---
+title: "动作、规划与地图"
+description: "查询标定、计算单帧 IK、发送轨迹并核对实际执行帧数。"
+---
+
+## api.robot.plan_ee
+
+```text
+async api.robot.plan_ee(
+    targets: dict[str, list[float]],
+) -> Response
+```
+
+在当前场景同时求解一帧末端目标。需要运行状态及 `qpos`、`arms`、`kinematics` 授权。`targets: dict[str, list[float]]` 非空，每个臂名只给一个八维目标，格式见下表。该调用不移动机器人。
+
+成功返回 `{"joint": {"action_type": "qpos", "values": [...], "mask": [...]}, "ik_failed_arms": []}`。任一臂无解时抛出 `ToolError`，`code` 为 `PLAN_FAILED`，从 `exc.reply["ik_failed_arms"]` 读取失败臂。
+
+```python
+arms = (await api.read("view/arms")).result
+left = arms["robot"]["left"]
+solution = (await api.robot.plan_ee({"left": [*left["pose"], left["gripper"]]})).result
+receipt = (await api.action(groups={"joint": solution["joint"]})).result
+```
+
+## api.action
+
+```text
+async api.action(
+    qpos: list | None = None,
+    *,
+    valid_mask: list | None = None,
+    groups: dict | None = None,
+    steps: int | None = None,
+    decision_basis: dict | None = None,
+    capture_ref: bool = True,
+) -> Response
+```
+
+唯一的动作下发入口。`qpos` 与 `groups` 必须且只能选一个。先用 `read("view/description")` 查询本体发布的 `joint_names`、`action_types`、`action_groups` 与 `control_dt_s`。
+
+| 参数 | 类型、约束和默认行为 |
+| --- | --- |
+| `qpos` | 按关节顺序的数值列表，等价于 `joint` 组的位置目标。旋转用弧度，直线用米 |
+| `valid_mask` | 与 `qpos` 同形的布尔列表。`False` 跳过该分量，省略则全部选中。不能与 `groups` 同传 |
+| `groups` | 非空 `dict[str, dict]`。每组必填 `values`，可选 `action_type: str`（默认取首个发布类型）与同形 `mask`。每条流仅控制一台机器人 |
+| `steps` | 正整数。单帧默认 1，可重复。多帧时默认等于最长组的帧数，显式传入必须相等 |
+| `decision_basis` | 仅含 `ref: str` 和 `source` 的字典。引用须来自当前尝试，来源为 `"explicit"` 或 `"last_delivered"`。省略则不关联决策帧 |
+| `capture_ref` | `bool`，默认 `True`。保存终帧的授权观测，供后续 `read` 读取。设为 `False` 可跳过普通动作的采集与存储，预算耗尽时仍保存复核帧。 |
+
+`values` 接受 `[D]`、`[T,D]` 或 `[T,1,D]`，每个数是有限且能以 float32 表示的 `int` 或 `float`。使用普通 Python 列表。不同组可长短不一，短组结束后不再下发。同一帧多组只扣一步。
+
+| 控制组 | 每帧格式 |
+| --- | --- |
+| `joint` | `qpos` 或已发布的 `qvel`，宽度由 `action_types` 决定。辅助机器人使用实际发布名，例如 `cap_arm/joint` |
+| `<arm>_ee` | `pose` 为环境系 `[x,y,z,qw,qx,qy,qz,opening]`，位置用米，四元数非零，开度在 0 到 1。省略不动的臂。禁止掩码和同帧 `joint`，允许双臂同步 |
+| 移动底盘 `chassis` | `twist` 为车体系 `[vx,wz]`，单位 m/s、rad/s，前进和逆时针为正。速度分量至少一个为零，掩码须整组选取。任一帧同时平移和转向会在入队前拒绝整条请求 |
+| 仅发布 `chassis/pose` 的本体 | `[x,y,z,qx,qy,qz,qw]`，单位平面旋转，掩码整组选取。移动底盘要求 `twist` |
+
+```python
+q = f"robot/{api.robot_name}/qpos"
+measured, ref = (await api.read(q, capture_ref=True)).result
+response = await api.action(
+    measured[0].tolist(), steps=2,
+    decision_basis={"ref": ref, "source": "explicit"},
+)
+receipt = response.result
+end_qpos = (await api.read(q, ref=receipt["observation_ref"])).result
+```
+
+### 动作回执
+
+`response.result` 是动作回执，`response.attachments` 为空。中断时从 `exc.response.result` 取得回执，若其中有 `observation_ref`，可用 `api.read` 回读该帧。
+
+| 字段 | 含义 |
+| --- | --- |
+| `request_id`, `execution_state` | 请求 ID，执行状态为 `executed`、`partially_executed`、`not_executed` 或 `unknown` |
+| `requested_steps`, `admitted_steps`, `executed_steps` | 申请、获准、实际帧数。执行不确定时最后一项可能是 `None`，另查 `confirmed_steps` |
+| `start_frame`, `first_control_frame`, `end_frame` | 入队后开始执行前的帧、首个执行帧、终帧。零步时首个执行帧为 `None` |
+| `budget_before`, `budget_after` | 各含整数 `limit`、`used`、`remaining` |
+| `observation_ref` | 已保存的终帧引用，传给 `api.read(keys, ref=...)`。未保存时省略。 |
+| 条件字段 | `seed` 仅练习。`decision_ref`、`decision_frame`、`decision_source` 对应决策依据。`navigation` 包含 `base_pose`、`measured_velocity_world`、`status`。另有 `session_state`、`session_reason`、`interrupted`、`rejected`、`ik_failed_arms`、`auto_reset` |
+
+## api.navigation.map
+
+```text
+async api.navigation.map() -> Response
+```
+
+仅在 `exam/tools` 包含 `navigation.map` 时调用。需要底盘和导航用头部相机 RGB 权限。读取已探索区域不下发动作，速度目标仍持续生效。
+
+`response.result` 包含地图元数据，`response.attachments[0]` 是地图 PNG。`frame` 为帧号，`base_pose` 为 `[x,y,yaw]`，`velocity_limits` 含 `linear_m_s`、`angular_rad_s`。地图含左下角 `origin_m`、`resolution_m`、`pixels_per_cell`、`shape`（行、列）、`known_cells`、`footprint_radius_m` 和 `axes`。
+
+```python
+response = await api.navigation.map()
+info, (png,) = response.result, response.attachments
+print(info["base_pose"], info["velocity_limits"])
+stop = (await api.action(groups={"chassis": {"action_type": "twist", "values": [0, 0]}})).result
+```
+
+[按请求 ID 核对执行状态](/zh/docs/roborsibench/api-runtime#apirequeststatus)

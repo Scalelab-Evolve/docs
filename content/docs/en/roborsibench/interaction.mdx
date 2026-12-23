@@ -5,7 +5,21 @@ description: "Combine prompt loading, camera selection, action receipts and subm
 
 Follow [the single-task tutorial](/en/docs/roborsibench/quickstart) to create `runs/policy-smoke.yml`. Run these commands from the RoboEvolve root. They create a separate policy directory.
 
-The custom `interact` replaces the default loop and bypasses automatic calls to `decide`. The example holds the current joint positions for one control step before declaring `give_up`.
+One `interact()` may call several APIs. Hold for one step, inspect the receipt and terminal frame, then give up.
+
+<Diagram lang="en" title="Decision frame, receipt and end frame for a control step" chart={`
+sequenceDiagram
+    participant P as Policy
+    participant H as Host
+    P->>H: read(keys, capture_ref=True)
+    H-->>P: Decision frame and ref
+    P->>H: action(qpos, steps=1, …)
+    H-->>P: Receipt with end-frame observation_ref
+    P->>H: request.status(response.id)
+    H-->>P: Original request summary
+    P->>H: read(q, ref=observation_ref)
+    H-->>P: Joint positions at the end frame
+`} />
 
 ## Create the policy
 
@@ -13,65 +27,37 @@ The custom `interact` replaces the default loop and bypasses automatic calls to 
 mkdir -p runs
 loop_dir=$(mktemp -d "$PWD/runs/loop-policy.XXXXXX")
 cat > "$loop_dir/agent.py" <<'PY'
-from pathlib import Path
 from plugin.RoboRSIBench.policy.base_policy import BasePolicy
 
+
 class Policy(BasePolicy):
-    async def read_view(self):
-        grant = self.granted_observation
-        rgb = [name for name, spec in grant["cameras"].items() if spec.get("rgb")]
-        head = next((name for name in rgb if grant["cameras"][name].get("role") == "head"), None)
-        camera = head or next(iter(rgb), None)
-        return await self.observe(
-            fields=[key for key in ("description", "qpos") if key in grant["fields"]],
-            cameras={camera: ["rgb"]} if camera else {},
-            include=["images", "step_budget"],
-            task_keys=self.task_observation_keys(),
-        )
-
-    async def build_inputs(self, observation):
-        api = self.interface
-        docs = api.load_platform_prompts()
-        info = await api.task_info()
-        manifest, references = await api.call("resource.images")
-        messages = self.prompt_adapter.messages(
-            observation, purpose="decision", previous_result=self.last_result
-        )
-        return docs, info, messages, manifest, references
-
     async def interact(self):
-        from uuid import uuid4
+        api = self.api
+        import json
+        from pathlib import Path
 
-        api = self.interface
-        obs, images = await self.read_view()
-        docs, info, messages, manifest, refs = await self.build_inputs(obs)
-        print(list(docs), info["instruction"], len(images), len(refs))
-        if "action" in obs["tools"] and obs.get("qpos") and obs["step_budget"]["remaining"]:
-            req = uuid4().hex
-            receipt, _ = await api.action(
-                qpos=obs["qpos"], steps=1, request_id=req, read_keys=["exam/frame"]
+        info = json.loads(Path("prompts/task.json").read_text(encoding="utf-8"))
+        references = [Path(name).read_bytes() for name in info["image_paths"]]
+        print(info["instruction"], len(references), flush=True)
+        q = f"robot/{api.robot_name}/qpos"
+        keys = ["exam/frame", "exam/step_budget", "exam/tools", q]
+        keys += [k for k in api.policy_available_keys if k.endswith("/rgb")][:1]
+        frame, ref = (await api.read(keys, capture_ref=True)).result
+        if "action" in frame["exam/tools"] and frame["exam/step_budget"]["remaining"] > 1:
+            response = await api.action(
+                qpos=frame[q][0].tolist(), steps=1,
+                decision_basis={"ref": ref, "source": "explicit"},
             )
-            frame = await api.read("exam/frame", ref=receipt["observation_ref"])
-            print(receipt["executed_steps"], frame, (await api.request_status(req))["status"])
-
-        if obs["phase"] == "practice":
-            settled, _ = await api.call(
-                "give_up", {"seed_mode": "same", "include_settled_attempt": True}
-            )
-            print(settled)
-            await self.submit({"status": "give_up", "generation": settled["generation"]})
-            return
-
-        reply, _ = await api.call("give_up", {"seed_mode": "same"})
-        print(reply)
-
-    async def finalize(self):
-        path = Path("playground-count.txt")
-        count = int(path.read_text()) if path.exists() else 0
-        path.write_text(str(count + 1))
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
+            receipt = response.result
+            status = (await api.request.status(response.id)).result
+            end = (await api.read(q, ref=receipt["observation_ref"])).result
+            print("ACTION", status["status"], receipt["executed_steps"], end.shape, flush=True)
+        if api.phase == "playground":
+            result = (await api.give_up(include_settled_attempt=True)).result
+            print("PLAYGROUND", result, flush=True)
+            await self.submit("give_up", generation=result["generation"])
+        else:
+            print("EXAM", (await api.give_up()).result, flush=True)
 PY
 echo "$loop_dir"
 ```
@@ -85,7 +71,7 @@ roborsibench run --config runs/policy-smoke.yml --target A1 \
 roborsibench inspect runs/loop-a1 --node exam-A1-0
 ```
 
-**Playground-only run.** Copy the configuration from [the single-task tutorial](/en/docs/roborsibench/quickstart) to `runs/playground-a1.yml`. Add `practice_only: true` under `exam` at the same level as `recording`. For A1, set `--config` to the new file and specify a new `--output` directory.
+**Playground-only run.** Copy the configuration from [the single-task tutorial](/en/docs/roborsibench/quickstart) to `runs/playground-a1.yml`. Add `playground: {only: true}` at the top level. For A1, set `--config` to the new file and specify a new `--output` directory.
 
 **Sample A1 responses**
 

@@ -1,0 +1,97 @@
+---
+title: "回执、错误与连接"
+description: "识别已执行的动作，记录策略证据并处理连接中断。"
+---
+
+## api.request.status
+
+```text
+async api.request.status(request_id: str) -> Response
+```
+
+`request_id: str` 必填，传原请求的非空宿主 ID。优先使用专用回执连接。查询不重放动作。
+
+`response.result` 字典含 `request_id`、`session_state`、`session_reason` 和 `status`。
+
+| `status` | 含义 |
+| --- | --- |
+| `completed` | `receipt: dict` 仅含公开执行摘要，也可能含错误。检查 `code`、`execution_state` 和 `executed_steps`。无原观测和附件 |
+| `pending` | 请求仍在执行。动作可能返回 `confirmed_steps: int` |
+| `expired` / `unknown` | 结果已过期或没有记录。`execution_state="unknown"`、`executed_steps=None`，先读取现场再决策 |
+
+```python
+q = (await api.read(f"robot/{api.robot_name}/qpos")).result
+response = await api.action(q[0].tolist(), steps=1)
+status = (await api.request.status(response.id)).result
+print(status["status"], status.get("receipt"))
+```
+
+## api.policy.record
+
+```text
+async api.policy.record(kind: str, details: dict) -> Response
+```
+
+`kind: str` 只接受 `"program"` 或 `"verification"`。`details: dict` 必须可 JSON 序列化。向审计日志写入程序或验证证据，返回 `{"recorded": True}`，不改变得分。
+
+```python
+await api.policy.record("verification", {"frame": (await api.read("exam/frame")).result, "visible": True})
+```
+
+## PolicyClient
+
+```text
+PolicyClient(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    policy_config: dict | None = None,
+) -> PolicyClient
+```
+
+由运行器在事件循环内创建。`reader` 和 `writer` 是已连接的 asyncio 流，`policy_config: dict | None` 是策略配置。返回连接对象。普通策略从 `self.api` 取得实例。
+
+## api.close
+
+```text
+async api.close() -> None
+```
+
+无参数。取消读取任务，关闭回执连接和写入流，返回 `None`。通常由运行器负责，策略可直接返回。
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import PolicyClient
+
+async def inspect_session(reader, writer):
+    api = PolicyClient(reader, writer)
+    try:
+        return (await api.read("exam/frame")).result
+    finally:
+        await api.close()
+```
+
+## 错误处理
+
+动作触及预算时捕获 `ToolError`，通过 `exc.reply` 读取 `executed_steps`、`budget_after`、`observation_ref` 和 `remaining_seconds`。在 `interact()` 内完成[收尾](/zh/docs/roborsibench/submission)。
+
+```python
+from plugin.RoboRSIBench.core.interface.wire import ToolError, RequestDisconnected
+
+try:
+    frame = (await api.read("exam/frame")).result
+except ToolError as exc:
+    print(exc.reply.get("code"), exc.reply["error"], len(exc.images))
+except RequestDisconnected as exc:
+    print(exc.reply["request_id"], exc.reply["execution_state"])
+    raise
+```
+
+| 异常或错误码 | 处理方式 |
+| --- | --- |
+| `ToolError` | `reply: dict` 提供错误及可能的执行摘要，`images` 是随错误返回的附件 |
+| `INVALID_REQUEST`, `PERMISSION_DENIED`, `TOOL_UNAVAILABLE` | 检查类型、可读键、工具列表和阶段 |
+| `REQUEST_ID_CONFLICT` | 同一 ID 的参数或附件不同。新操作用新 ID |
+| `ACTION_REJECTED`, `PLAN_FAILED`, `BACKEND_ERROR` | 先检查已执行步数与现场，再决定是否重规划 |
+| `STEP_LIMIT`, `WALL_LIMIT`, `SUBMISSION_PENDING`, `SCENE_READ_ONLY` | 停止动作，检查阶段与剩余时间 |
+| `FRAME_EXPIRED`, `REVIEW_EXPIRED`, `SCENE_CLOSED` | 帧或窗口失效，仅在仍可读时获取新帧 |
+| `RequestDisconnected` | `reply["code"] == "CONNECTION_LOST"`。未发送为 `not_executed`，已发送为 `unknown`，勿盲目重发 |

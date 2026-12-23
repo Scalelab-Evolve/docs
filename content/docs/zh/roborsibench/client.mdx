@@ -1,49 +1,95 @@
 ---
-title: Server–Client 交互 API
-description: 在 Policy 中通过 self.interface 发送请求，区分工具结果、二进制附件与异步事件。
+title: "方法索引与通用约定"
+description: "按方法名查找完整签名、参数约束、返回值、错误和调用示例。"
 ---
 
-## 请求与返回值
+示例默认位于策略的异步方法中，`api = self.api`。服务端名称和客户端方法路径一致。读取观测用 `api.read`，下发运动用 `api.action`。`api.model.call` 只用于模型推理。
 
-客户端完成握手后，`api = self.interface` 指向当前节点的 `PolicyClient`。默认循环会执行 `decide` 返回的工具。覆盖 `interact` 时，由策略负责等待回执、处理重试并结束当前阶段。两条路径共用服务端的动作预算。
+## 方法索引
 
-```python
-api = self.interface
-info = await api.task_info()
-manifest, images = await api.call("resource.images")
-print(api.phase, info["instruction"], len(images))
-```
+### 服务端方法
 
-`await api.call(tool, args=None, *, images=(), request_id=None)` 返回 `(result, media)`。`result` 是服务端的结构化结果，`media` 是与结果配套的二进制附件。部分封装方法会拆包或解码。下表中的异步方法都需要 `await`。
-
-| 客户端方法 | 服务端工具 | 返回值 |
+| 方法 | 用途 | `response.result` 类型 |
 | --- | --- | --- |
-| `configure_observation({})` | `observe.configure` | 观测授权。更新 `phase`、`robot` 和可读键，基类握手时已调用 |
-| `task_info()` | `task.info` | 任务指令、资源和授权键 |
-| `observe(fields=…, cameras=…, include=…)` | `observe` | 观测与附件 |
-| `read(keys, ref=…)` | `observation.read` | 单键返回值，多键返回同一帧的字典 |
-| `action(qpos=…, steps=…, request_id=…)` | `action` | 动作回执与附件。使用原生控制组时传 `groups`，省略 `qpos` 和 `valid_mask` |
-| `request_status(req)` | `request.status` | 查询原请求的状态，不重复执行 |
-| `record("verification", details)` | `policy.record` | 复核记录的回执，评分仍以最终 Check 为准 |
+| [`api.read`](/zh/docs/roborsibench/api-read#apiread) | 读取当前帧或已固定的观测 | `value \| dict \| tuple` |
+| [`api.robot.plan_ee`](/zh/docs/roborsibench/api-action#apirobotplan_ee) | 计算末端目标对应的关节动作 | `dict` |
+| [`api.action`](/zh/docs/roborsibench/api-action#apiaction) | 执行关节、末端或底盘动作 | `dict` |
+| [`api.navigation.map`](/zh/docs/roborsibench/api-action#apinavigationmap) | 读取已探索区域和限速 | `dict` |
+| [`api.done`](/zh/docs/roborsibench/api-submit#apidone) | 声明已完成本次尝试 | `int \| float \| dict` |
+| [`api.give_up`](/zh/docs/roborsibench/api-submit#apigive_up) | 放弃当前尝试 | `int \| float \| dict` |
+| [`api.reset`](/zh/docs/roborsibench/api-submit#apireset) | 重开练习场景 | `int \| float \| dict` |
+| [`api.finish`](/zh/docs/roborsibench/api-submit#apifinish) | 提交练习节点和工作区 | `dict` |
+| [`api.model.call`](/zh/docs/roborsibench/api-model#apimodelcall) | 请求独立模型推理 | `str \| JSON` |
+| [`api.model.open`](/zh/docs/roborsibench/api-model#apimodelopen) | 创建编程会话 | `str` |
+| [`api.model.coding`](/zh/docs/roborsibench/api-model#apimodelcoding) | 执行一轮编程请求 | `dict` |
+| [`api.model.responses`](/zh/docs/roborsibench/api-model#apimodelresponses) | 经宿主发送 Responses 请求 | `dict` |
+| [`api.model.begin`](/zh/docs/roborsibench/api-model#apimodelbegin) | 登记外部请求 | `dict` |
+| [`api.model.report`](/zh/docs/roborsibench/api-model#apimodelreport) | 上报外部调用结果和用量 | `dict` |
+| [`api.request.status`](/zh/docs/roborsibench/api-runtime#apirequeststatus) | 查询原请求的执行状态 | `dict` |
+| [`api.policy.record`](/zh/docs/roborsibench/api-runtime#apipolicyrecord) | 记录程序或验证证据 | `dict` |
 
-`api.load_platform_prompts()` 同步读取工作区的[五份提示词](/zh/docs/roborsibench/prompts)。独立 SAM 服务使用[单独的 HTTP 端口](/zh/docs/roborsibench/services)，服务的启动和停止由操作者管理。
+### 客户端辅助方法
 
-## 关联请求与观测帧
+| 方法 | 用途 | 返回类型 |
+| --- | --- | --- |
+| [`api.model.request`](/zh/docs/roborsibench/api-model#apimodelrequest) | 创建外部推理计量对象 | `ModelRequest` |
+| [`request.attempt`](/zh/docs/roborsibench/api-model#requestattempt) | 计量一次实际发送 | `AsyncContextManager[dict]` |
+| [`PolicyClient`](/zh/docs/roborsibench/api-runtime#policyclient) | 建立客户端实例 | `PolicyClient` |
+| [`api.close`](/zh/docs/roborsibench/api-runtime#apiclose) | 关闭连接 | `None` |
 
-`request_id` 关联一次请求及其回执。`observation_ref` 指向某一帧。用前者查询动作是否执行，用后者核对当时的观测。以下代码在 `exam/frame` 和 `exam/step_budget` 均已授权时执行。
+### 策略入口
+
+| 方法 | 用途 | 返回类型 |
+| --- | --- | --- |
+| [`run_policy`](/zh/docs/roborsibench/api-policy#run_policy) | 运行策略并管理连接 | `None` |
+| [`BasePolicy`](/zh/docs/roborsibench/api-policy#basepolicy) | 策略抽象基类 | `BasePolicy` |
+| [`self.handshake`](/zh/docs/roborsibench/api-policy#selfhandshake) | 自动初始化观测权限 | `tuple[str, ...]` |
+| [`self.read_kinematics`](/zh/docs/roborsibench/api-policy#selfread_kinematics) | 读取单臂运动学模型 | `dict` |
+| [`self.interact`](/zh/docs/roborsibench/api-policy#selfinteract) | 由策略控制交互 | `Any` |
+| [`self.submit`](/zh/docs/roborsibench/api-policy#selfsubmit) | 提交练习节点 | `Response` |
+| [`SimplePolicy`](/zh/docs/roborsibench/api-policy#simplepolicy) | Codex 交互示例 | `SimplePolicy` |
+
+
+## 共享参数和类型
+
+- `*` 后的参数只能用关键字传递。无默认值的参数必填。`**options` 等展开参数的允许键见各方法。签名列出等待后的返回类型，异步上下文管理器用 `async with`。
+
+- `images: Sequence[bytes] = ()` 为有序二进制附件。单帧 JSON 头最多 8 MiB，所有附件合计最多 32 MiB。普通参数须可 JSON 序列化。先将 NumPy 数组转换为列表。
+
+## 统一响应对象 `Response`
+
+每次服务端调用都由 SDK 自动分配请求 ID。以下签名统一返回 `Response`，各方法的返回值说明和索引中的类型指 `response.result`。本地辅助方法单独标明返回类型。
+
+| 字段 | 含义 |
+| --- | --- |
+| `response.id: str` | 本次宿主请求的唯一标识。用 `await api.request.status(response.id)` 查询原请求 |
+| `response.status: str` | 正常返回为 `"completed"`。宿主拒绝时 `ToolError.response.status` 为 `"failed"`。断线时 `RequestDisconnected.response.status` 在发送前为 `"failed"`，可能已发送时为 `"unknown"` |
+| `response.result` | 方法的业务返回值。异常时 `exc.response.result` 是错误详情 |
+| `response.attachments: list[bytes]` | 按索引排列的二进制附件，如地图 PNG 或深度 NPY。无附件或观测已解码时为空列表 |
 
 ```python
-data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)
-same_frame = await api.read("exam/frame", ref=ref)
-assert same_frame == data["exam/frame"]
+response = await api.navigation.map()
+info = response.result
+png = response.attachments[0]
+lookup = await api.request.status(response.id)
+print(response.id, response.status, lookup.result["status"])
 ```
 
-同一客户端不能同时挂起两个同 ID 的请求。省略 `request_id` 时客户端生成唯一 ID。对可能改变场景的动作，建议在发送前自行分配并保留 ID，见[自定义交互循环](/zh/docs/roborsibench/interaction)。
+`lookup.id` 属于查询本身，`lookup.result["request_id"]` 和 `lookup.result["status"]` 属于原请求。宿主不缓存 `read` 的内容，事后查询会得到 `expired`。外部推理的 `model.begin` 和 `model.report` 使用独立的计量标识，常规接入由 `api.model.request()` 管理。
 
-## 错误和收尾事件
+## 连接属性
 
-服务端拒绝请求时，`api.call` 抛出 `ToolError`。按 `exc.reply["code"]` [处理错误](/zh/docs/roborsibench/actions)。断线时，`RequestDisconnected.reply["execution_state"]` 为 `not_executed` 或 `unknown`。若执行结果不确定，应先核对回执和场景。
+| 属性 | 类型与含义 |
+| --- | --- |
+| `api.phase` | 握手后为 `"playground"` 或 `"exam"` |
+| `api.robot_name` | `str`，构造机器人观测路径 |
+| `api.policy_available_keys` | `tuple[str, ...]`，当前全部可读键。Playground 重置后自动刷新 |
+| `api.policy_config` | `dict`，本次策略配置 |
 
-`finalizing` 是服务端主动发送的事件。基类会取消 `interact`，再执行相应的[收尾回调](/zh/docs/roborsibench/submission)。自定义循环应允许取消传播，避免继续发送动作。
 
-[PolicyClient 实现](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)
+```python
+api = self.api
+print(api.phase, api.robot_name)
+print(api.policy_available_keys)
+print((await api.read(["exam/frame", "exam/tools"])).result)
+```

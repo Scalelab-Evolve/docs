@@ -28,6 +28,16 @@ roborsibench inspect runs/smoke-a1 --node exam-A1-0 --events
 
 ## 中断恢复
 
+<Diagram lang="zh" title="恢复原运行还是新建评测？" chart={`
+flowchart TD
+    A["检查 report.json<br/>和节点日志"] --> B{"运行中断？"}
+    B -->|是| C{"沿用原快照？"}
+    B -->|否| D["核对结果有效性<br/>与失败原因"]
+    C -->|是| R["原输出目录<br/>roborsibench resume"]
+    C -->|否| N["新策略与新目录<br/>roborsibench run"]
+    D -->|需要重新评测| N
+`} />
+
 `resume` 仅适用于已中断的评测。恢复时须使用原输出目录，服务端将沿用原策略快照。
 
 ```bash

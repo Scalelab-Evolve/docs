@@ -1,51 +1,95 @@
 ---
-title: Server–Client API
-description: Send requests through self.interface and handle tool results, binary attachments and asynchronous events.
+title: "Method index and conventions"
+description: "Find signatures, argument constraints, return values, errors and examples by method."
 ---
 
-## Requests and results
+Examples assume an async policy method with `api = self.api`. Client method paths match host names. Use `api.read` for observations and `api.action` for movement. `api.model.call` is for inference only.
 
-After the handshake, `api = self.interface` gives you the `PolicyClient` for this node. The default loop dispatches tools returned by `decide`.
+## Method index
 
-If you override `interact`, your policy must await receipts, manage retries and end the phase. Both paths consume the same server-side action budget.
+### Host methods
 
-```python
-api = self.interface
-info = await api.task_info()
-manifest, images = await api.call("resource.images")
-print(api.phase, info["instruction"], len(images))
-```
-
-`await api.call(tool, args=None, *, images=(), request_id=None)` returns `(result, media)`. The first item is the structured response. The second contains binary attachments. Some convenience methods unpack or decode the response. Use `await` with each method below.
-
-| Client method | Server tool | Result |
+| Method | Purpose | `response.result` type |
 | --- | --- | --- |
-| `configure_observation({})` | `observe.configure` | Grants observation access and updates `phase`, `robot` and available keys during the base handshake |
-| `task_info()` | `task.info` | Instructions, resources and available keys |
-| `observe(fields=…, cameras=…, include=…)` | `observe` | Observation and attachments |
-| `read(keys, ref=…)` | `observation.read` | A value for one key or a mapping from one frame for a list |
-| `action(qpos=…, steps=…, request_id=…)` | `action` | Receipt and attachments. For native control groups pass `groups` and omit `qpos` and `valid_mask` |
-| `request_status(req)` | `request.status` | Status of an earlier request without replaying it |
-| `record("verification", details)` | `policy.record` | Acknowledges a verification log entry. The host still runs Check to score the scene |
+| [`api.read`](/en/docs/roborsibench/api-read#apiread) | Read live or pinned observations | `value \| dict \| tuple` |
+| [`api.robot.plan_ee`](/en/docs/roborsibench/api-action#apirobotplan_ee) | Solve EE targets for joint commands | `dict` |
+| [`api.action`](/en/docs/roborsibench/api-action#apiaction) | Send joint, EE or base commands | `dict` |
+| [`api.navigation.map`](/en/docs/roborsibench/api-action#apinavigationmap) | Inspect the explored map and limits | `dict` |
+| [`api.done`](/en/docs/roborsibench/api-submit#apidone) | Declare completion | `int \| float \| dict` |
+| [`api.give_up`](/en/docs/roborsibench/api-submit#apigive_up) | Abandon this attempt | `int \| float \| dict` |
+| [`api.reset`](/en/docs/roborsibench/api-submit#apireset) | Restart a playground scene | `int \| float \| dict` |
+| [`api.finish`](/en/docs/roborsibench/api-submit#apifinish) | Submit the playground workspace | `dict` |
+| [`api.model.call`](/en/docs/roborsibench/api-model#apimodelcall) | Run one inference request | `str \| JSON` |
+| [`api.model.open`](/en/docs/roborsibench/api-model#apimodelopen) | Open a coding session | `str` |
+| [`api.model.coding`](/en/docs/roborsibench/api-model#apimodelcoding) | Run a coding turn | `dict` |
+| [`api.model.responses`](/en/docs/roborsibench/api-model#apimodelresponses) | Send a hosted Responses request | `dict` |
+| [`api.model.begin`](/en/docs/roborsibench/api-model#apimodelbegin) | Register an external attempt | `dict` |
+| [`api.model.report`](/en/docs/roborsibench/api-model#apimodelreport) | Report outcome and usage | `dict` |
+| [`api.request.status`](/en/docs/roborsibench/api-runtime#apirequeststatus) | Check an earlier request | `dict` |
+| [`api.policy.record`](/en/docs/roborsibench/api-runtime#apipolicyrecord) | Log program or verification evidence | `dict` |
 
-`api.load_platform_prompts()` reads the [five prompt files](/en/docs/roborsibench/prompts) synchronously. An external SAM service has a [separate HTTP port](/en/docs/roborsibench/services). The operator starts and stops it.
+### Client helpers
 
-## Correlate requests and frames
+| Method | Purpose | Return type |
+| --- | --- | --- |
+| [`api.model.request`](/en/docs/roborsibench/api-model#apimodelrequest) | Create an external metering scope | `ModelRequest` |
+| [`request.attempt`](/en/docs/roborsibench/api-model#requestattempt) | Meter one provider attempt | `AsyncContextManager[dict]` |
+| [`PolicyClient`](/en/docs/roborsibench/api-runtime#policyclient) | Construct the client | `PolicyClient` |
+| [`api.close`](/en/docs/roborsibench/api-runtime#apiclose) | Close the connection | `None` |
 
-Use `request_id` to determine what happened to an action. Use `observation_ref` to inspect the corresponding frame. The snippet requires access to both `exam/frame` and `exam/step_budget`.
+### Policy entry points
+
+| Method | Purpose | Return type |
+| --- | --- | --- |
+| [`run_policy`](/en/docs/roborsibench/api-policy#run_policy) | Run a policy and manage the connection | `None` |
+| [`BasePolicy`](/en/docs/roborsibench/api-policy#basepolicy) | Abstract policy class | `BasePolicy` |
+| [`self.handshake`](/en/docs/roborsibench/api-policy#selfhandshake) | Initialize the grant automatically | `tuple[str, ...]` |
+| [`self.read_kinematics`](/en/docs/roborsibench/api-policy#selfread_kinematics) | Read one arm model | `dict` |
+| [`self.interact`](/en/docs/roborsibench/api-policy#selfinteract) | Run the policy loop | `Any` |
+| [`self.submit`](/en/docs/roborsibench/api-policy#selfsubmit) | Submit a playground node | `Response` |
+| [`SimplePolicy`](/en/docs/roborsibench/api-policy#simplepolicy) | Codex example | `SimplePolicy` |
+
+
+## Shared arguments and types
+
+- Arguments after `*` are keyword-only. Parameters without defaults are required. Each method lists supported keys for `**options` and similar mappings. Signatures show awaited returns. Use `async with` for async context managers.
+
+- `images: Sequence[bytes] = ()` carries ordered attachments. Limit each JSON header to 8 MiB and all attachments to 32 MiB per message. Use JSON-serializable arguments. Convert NumPy arrays to lists.
+
+## The `Response` object
+
+The SDK assigns a unique ID to each host request. Every host method returns a `Response`. The method index and payload descriptions refer to `response.result`. Local helpers specify their own return types.
+
+| Field | Meaning |
+| --- | --- |
+| `response.id: str` | Host request ID. Query the original operation with `await api.request.status(response.id)` |
+| `response.status: str` | A successful call returns `"completed"`. Host rejection sets `ToolError.response.status` to `"failed"`. A disconnect sets `RequestDisconnected.response.status` to `"failed"` before sending or `"unknown"` if the request may have been sent |
+| `response.result` | Method payload. On exceptions, `exc.response.result` contains error details |
+| `response.attachments: list[bytes]` | Indexed binary attachments such as PNG maps or NPY depth arrays. Empty for decoded observations or calls without attachments |
 
 ```python
-data, ref = await api.read(["exam/frame", "exam/step_budget"], capture_ref=True)
-same_frame = await api.read("exam/frame", ref=ref)
-assert same_frame == data["exam/frame"]
+response = await api.navigation.map()
+info = response.result
+png = response.attachments[0]
+lookup = await api.request.status(response.id)
+print(response.id, response.status, lookup.result["status"])
 ```
 
-A client rejects duplicate IDs for concurrent pending requests. It generates an ID when you omit `request_id`. For actions that affect the scene, assign and retain an ID before sending, as in the [custom interaction loop](/en/docs/roborsibench/interaction).
+`lookup.id` identifies the lookup. `lookup.result["request_id"]` and `lookup.result["status"]` describe the original operation. The host discards completed `read` payloads, so their status is `expired`. External `model.begin` and `model.report` use a separate metering ID managed by `api.model.request()`.
 
-## Errors and finalization
+## Client attributes
 
-When the server rejects a request, `api.call` raises `ToolError`. Use `exc.reply["code"]` to [handle the error](/en/docs/roborsibench/actions). After a disconnect, `RequestDisconnected.reply["execution_state"]` is either `not_executed` or `unknown`. Check the receipt and scene before retrying an uncertain action.
+| Attribute | Type and meaning |
+| --- | --- |
+| `api.phase` | `"playground"` or `"exam"` after handshake |
+| `api.robot_name` | `str` for building robot observation paths |
+| `api.policy_available_keys` | `tuple[str, ...]` of all readable keys. Refreshed on Playground reset |
+| `api.policy_config` | `dict` carrying policy configuration |
 
-The server sends `finalizing` asynchronously. The base class cancels `interact` and invokes the appropriate [finalization hook](/en/docs/roborsibench/submission). Let cancellation propagate so the loop stops sending actions.
 
-[PolicyClient implementation](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/core/interface/wire.py)
+```python
+api = self.api
+print(api.phase, api.robot_name)
+print(api.policy_available_keys)
+print((await api.read(["exam/frame", "exam/tools"])).result)
+```

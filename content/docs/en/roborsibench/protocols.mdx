@@ -3,7 +3,7 @@ title: "Evaluation protocols"
 description: "Compare Zero-shot, Direct and Transfer for the same target."
 ---
 
-The protocol determines which experience is available at the start of each exam. The two phases are Playground and Exam. The `phase` field returns `practice` and `exam` respectively. All three protocols use the same exam success criteria.
+The protocol determines which experience is available at the start of each exam. The two phases are Playground and Exam. The `phase` field returns `playground` and `exam` respectively. All three protocols use the same exam success criteria.
 
 | Protocol | Playground schedule | Exam input version | Default exam coverage |
 | --- | --- | --- | --- |
@@ -14,6 +14,21 @@ The protocol determines which experience is available at the start of each exam.
 For supermarket B1, Zero-shot evaluates B1 immediately, Direct runs B1 in the Playground before evaluating B1, and Transfer runs A1 and A2 in the Playground before evaluating B1. Direct uses separate Playground and exam seeds and isolates experience by task.
 
 In Transfer, a B task may become a Playground node for a C task after its own exam. That session benefits downstream tasks only. Changes made during an exam are never inherited.
+
+<Diagram lang="en" title="Which version starts supermarket B1 under each protocol?" chart={`
+flowchart TD
+    A["Baseline policy"] --> Z["Zero-shot"]
+    A --> D["Direct"]
+    A --> T["Transfer"]
+    Z --> Z1["Use the baseline"]
+    D --> D1["Playground B1 and submit"]
+    T --> T1["Playground A1, then A2<br/>Submit after each"]
+    Z1 --> ZE["B1 exam"]
+    D1 --> DE["B1 exam"]
+    T1 --> TE["B1 exam"]
+    classDef exam fill:#e0f5ed,stroke:#489b82
+    class ZE,DE,TE exam
+`} />
 
 ## Transfer prerequisites
 

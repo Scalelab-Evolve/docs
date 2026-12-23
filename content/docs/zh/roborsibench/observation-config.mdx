@@ -1,18 +1,189 @@
 ---
-title: 配置观测权限与允许键
+title: 配置文件与观测权限
 description: 从超市 A1 开始，限制机器人字段和传感器通道，检查 Policy 实际收到的键和图像。
 ---
+
+## 完整默认配置
+
+以超市为例，以下是合并场景和策略默认值后的单文件配置。可保存为主仓的 `runs/supermarket-defaults.yml`。带 `#` 的行是可选写法，默认省略。
+
+```yaml
+environment:
+  runtime:
+    runtime_manager:
+      device_capacity: 1
+
+playground:
+  steps_limit: 6000
+  coding_timeout_s: 18000
+  seeds: [100, 101, 102, 103, 104, 105]
+  only: false
+  roots_first: false
+  root_checkpoints: {}
+  # sequences: [[A1, A2]]
+  # order: [A1, A2]
+  # before_exams: [A1]
+
+exam:
+  steps_limit: 2000
+  wall_seconds: 18000
+  seeds: [2234, 2235]
+  separate_seeds: false
+
+finalize_seconds: 300
+wall_seconds: null
+tick_hz: null
+tools: [action, navigation.map, done, give_up, reset, finish]
+model_env: []
+gpus: ["0"]
+runtimes_per_gpu: 1
+gpu_runtime_slots: {}
+gpu_reserve_mib: 0
+planner_preflight: false
+fail_fast: false
+full_trace: false
+recording:
+  enabled: true
+  live_preview: false
+  every_n_steps: 1
+  # python: /path/to/lerobot/bin/python
+experience_only: false
+workspace_experience: false
+compose_experience: false
+
+policy:
+  path: ../plugin/RoboRSIBench/policy/base_policy
+  params: {}
+  cuda: false
+  read_paths: []
+  read_path_envs: []
+  observation:
+    # fields: [description, qpos, target_qpos, qvel, arms, chassis, kinematics]
+    sensors:
+      "*_camera": [rgb, depth, calibration]
+      scanner: [result]
+  rollout_observation:
+    # fields: [description, qpos, arms, chassis, kinematics]
+    include: [step_budget, images]
+
+tasks:
+  A1: {id: supermarket.A_get_drink, parents: []}
+  A2: {id: supermarket.A_sort_drinks, parents: []}
+  A3: {id: supermarket.A_restock_shelf, parents: []}
+  A4: {id: supermarket.A_transfer_crate, parents: []}
+  A5: {id: supermarket.A_scan_checkout, parents: []}
+  B1: {id: supermarket.B_get_drink, parents: [A1, A2]}
+  B2: {id: supermarket.B_rotate_shelf_stock, parents: [A3]}
+  B3: {id: supermarket.B_scan_inventory, parents: [A2, A3, A4, A5]}
+  C1: {id: supermarket.C_get_dated_product, parents: [B1, B2]}
+  C2: {id: supermarket.C_open_freezer_get_drink, parents: [B1, B3]}
+
+prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
+```
+
+## 逐项说明
+
+### 环境与配置继承
+
+`environment.runtime.runtime_manager.device_capacity` 是运行时管理器的单设备容量，默认为 1。场景的控制频率、传感器和物理设置由注册任务提供。上例已经展开配置。编写短配置时，`defaults` 按顺序引入基础文件，`_self_` 指定当前文件的合并位置。
+
+### 阶段与公共参数
+
+| 配置项 | 作用 |
+| --- | --- |
+| `playground.steps_limit` | 每个练习节点的动作步数，多次尝试共用。 |
+| `playground.coding_timeout_s` | 6000 步练习的交互式编程请求时限，单位秒，范围 1 到 28800。 |
+| `exam.steps_limit` | 每个盲考种子独立的动作步数。 |
+| `finalize_seconds` | 动作耗尽后的收尾秒数。盲考还受剩余实际时间限制。 |
+| `wall_seconds` | 两个阶段的实际用时上限。null 表示不另设上限。盲考同时设置阶段时限时取较小值。 |
+| `exam.wall_seconds` | 每个盲考种子的实际用时上限，含推理与等待。 |
+| `tick_hz` | 后端未提供控制频率时的调度频率。默认跟随运行时。 |
+| `playground.seeds` | 练习可用的非负整数种子，列表内不重复。 |
+| `exam.seeds` | 盲考逐个计分的种子，彼此不同且与练习池互斥。 |
+| `playground.only` | 只生成练习节点。 |
+| `exam.separate_seeds` | 每个盲考种子独立启动 Runtime。实验室预设开启此项。 |
+| `tools` | 公开操作的候选列表，宿主按阶段与任务能力筛选。 |
+| `model_env` | 允许传入策略进程的模型环境变量名列表。只填名称。 |
+| `gpus` | 可用 GPU 编号或 UUID，不能重复。 |
+| `runtimes_per_gpu` | 每张卡的并发 Runtime 上限。 |
+| `gpu_runtime_slots` | 按 GPU 单独限制并发数，不能超过统一上限。 |
+| `gpu_reserve_mib` | 每张卡预留的显存，单位 MiB。 |
+| `planner_preflight` | 预检时同时检查规划器。 |
+| `fail_fast` | 在支持快速失败的预检和调度路径上遇错提前停止。 |
+| `full_trace` | 保存详细工具参数、回执与图像，增加磁盘用量。 |
+| `recording.enabled` | 启用评测录像。 |
+| `recording.live_preview` | 开启录像实时预览。 |
+| `recording.every_n_steps` | 录像采样间隔，原生 Runtime 使用场景持久化预设的间隔。 |
+| `recording.python` | 可选的 LeRobot 解释器路径。省略时自动查找。 |
+| `experience_only` | 只传递经验，默认经验目录为 skills 和 lessons。 |
+| `workspace_experience` | 将工作区作为经验来源。需要 experience_only，且与 compose_experience 互斥。 |
+| `compose_experience` | 合并多条练习分支的经验，需要 experience_only。 |
+| `playground.roots_first` | 先调度根任务练习。 |
+| `playground.root_checkpoints` | 根任务代号到已有练习节点绝对路径的映射。 |
+| `playground.sequences` | 仅练习模式的串行继承序列，填不重复的根任务列表组。 |
+| `playground.order` | 合并经验时指定根任务的练习顺序。 |
+| `playground.before_exams` | 合并经验时指定考试前须完成练习的根任务。 |
+
+### 策略与权限 `policy`
+
+| 配置项 | 作用 |
+| --- | --- |
+| `path` | 包含 agent.py 的策略目录，相对声明它的 YAML 解析。命令行 --policy 优先。 |
+| `params` | 提供给策略的自定义参数字典。 |
+| `cuda` | 允许沙盒内的策略进程访问分配的 GPU。仿真设备由 gpus 选择。 |
+| `read_paths` | 沙盒额外只读路径列表。 |
+| `read_path_envs` | 提供只读路径的非敏感环境变量名称列表。 |
+| `observation.fields` | 机器人字段白名单。省略时保留任务公开字段，空列表表示全部关闭。 |
+| `observation.sensors` | 传感器名称或模式到通道列表的映射。默认允许相机 RGB、深度和标定，以及扫码器读数。 |
+| `rollout_observation.fields` | 分阶段示例每轮选择的字段，默认从实际授权中筛选。 |
+| `rollout_observation.include` | 示例默认请求步数预算和图像。自定义 interact 用 read 自行选键。 |
+
+### 机器人字段
+
+| `policy.observation.fields` | 运行时读取的内容 |
+| --- | --- |
+| `description` | `view/description` 返回关节名与顺序、单位、控制周期、分组、动作类型和速度限制等本体说明。任务题面通过 `exam/instruction` 读取。 |
+| `qpos`、`qvel` | `robot/<robot>/qpos`、`robot/<robot>/qvel` 是实测关节位置和速度。 |
+| `target_qpos` | `robot/<robot>/target_qpos` 是当前执行器位置目标，与 `qpos` 顺序和维度相同。运动中实测位置可能滞后。 |
+| `arms`、`chassis` | `view/arms`、`view/chassis` 返回机械臂与底盘状态。 |
+| `kinematics` | `view/kinematics` 提供 `kinematics_available` 和按臂名索引的 `models`。用 `await self.read_kinematics(arm)` 取单臂模型。`api.robot.plan_ee` 还要求 `qpos` 与 `arms`。 |
+
+`rollout_observation` 只为分阶段策略提供默认取帧选项，不增加权限。`SimplePolicy` 和显式 `api.read(keys)` 由调用者自己选键。
+
+### 任务图 `tasks`
+
+`A1` 等代号对应命令行的 `--target`。`id` 是场景内的注册名，`parents` 是前置任务代号列表。空列表表示根任务。切换场景时使用对应的[任务表](/zh/docs/roborsibench/tasks)。
+
+### 拼接模板 `prompt_template`
+
+从主仓根目录解析的模板路径。宿主根据当前任务与阶段填充内容。参见[模板示例、变量与工作区引用](/zh/docs/roborsibench/prompts)。
+
+用 `roborsibench plan --config runs/supermarket-defaults.yml --target A1` 检查任务图。实际评测的 `--runtime-launcher` 和 `--output` 见[单任务教程](/zh/docs/roborsibench/quickstart)。
 
 ## 从授权到取帧
 
 任务先公布可读数据。服务端根据 YAML 中的 `policy.observation` 筛选机器人字段和传感器键，握手时将结果交给 Policy。每次取帧只能在授权范围内选择。增加配置项无法公开任务隐藏的状态。
 
+<Diagram lang="zh" title="哪些数据能读，哪些数据会在这一帧返回？" chart={`
+flowchart TD
+    A["任务公开的字段和传感器"] --> B["按配置筛选<br/>policy.observation"]
+    B --> G["api.policy_available_keys"]
+    M["当前阶段的 exam/* 键"] --> G
+    G --> C{"请求的键<br/>全部可读？"}
+    D["分阶段示例策略选键<br/>或自定义 read"] --> C
+    C -->|是| R["返回同一帧的数据"]
+    C -->|否| X["整批拒绝<br/>PERMISSION_DENIED"]
+    style R fill:#e0f5ed,stroke:#489b82
+    style X fill:#fff1df,stroke:#c58a45
+`} />
+
 | 需要决定的内容 | 在哪里配置或查看 |
 | --- | --- |
 | 允许哪些机器人字段、传感器数据 | `policy.observation.fields` 和 `policy.observation.sensors` |
-| 默认循环每轮请求什么 | `policy.rollout_observation.fields` 和 `include` |
-| 当前任务最终授权了什么 | `self.granted_observation` 和 `self.interface.policy_available_keys` |
-| 本次需要哪些视角或额外数据 | `await self.observe(...)` 或 `await self.interface.read(...)` |
+| 分阶段示例策略每轮请求什么 | `policy.rollout_observation.fields` 和 `include` |
+| 相机支持哪些通道 | 查看 `api.policy_available_keys` 中的 `sensor/<name>/…` 和 `view/camera/<name>` |
+| 哪些完整路径可以传给 `read` | `self.api.policy_available_keys`，包括任务读数和 `exam/*` |
+| 本次需要哪些视角或额外数据 | `(await self.api.read(...)).result` |
 
 ## 为超市 A1 编写配置
 
@@ -23,8 +194,10 @@ mkdir -p runs
 cat > runs/observe-a1.yml <<'YAML'
 defaults: [../plugin/RoboRSIBench/config/supermarket.yml, _self_]
 exam:
-  recording: {enabled: false}
-  exam_seeds: [2234]
+  seeds: [2234]
+
+recording: {enabled: false}
+
 policy:
   observation:
     fields: [description, qpos]
@@ -43,48 +216,7 @@ roborsibench plan --config runs/observe-a1.yml --target A1
 
 ## 用无模型策略核对授权
 
-以下策略在 A1 盲考中读取一帧，打印权限和附件，再以 `give_up` 结束。它不会调用模型或驱动机器人。
-
-```bash
-probe=$(mktemp -d "$PWD/runs/observe-policy.XXXXXX")
-cat > "$probe/agent.py" <<'PY'
-from plugin.RoboRSIBench.policy.base_policy import BasePolicy
-
-
-class Policy(BasePolicy):
-    async def interact(self):
-        api = self.interface
-        print("GRANT", self.granted_observation, flush=True)
-        print("KEYS", sorted(api.policy_available_keys), flush=True)
-        print("TASK_KEYS", self.task_observation_keys(), flush=True)
-
-        obs, images = await self.observe()
-        print("FRAME", obs["frame"], "QPOS", len(obs["qpos"]),
-              "IMAGES", len(images), flush=True)
-        print("ATTACHMENTS", obs["attachments"], flush=True)
-        await api.call("give_up", {"seed_mode": "same"})
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
-PY
-
-trial=$(mktemp -d "$PWD/runs/observe.XXXXXX")
-roborsibench run --config runs/observe-a1.yml --target A1 \
-  --policy "$probe" --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
-  --output "$trial/eval"
-cat "$trial/eval/exam-A1-0/agent-0.log"
-```
-
-在参考环境中，`GRANT` 只列出 `description`、`qpos` 和 `head_camera` 的 RGB 通道。`KEYS` 列出以下四条路径。
-
-```text
-robot/robot/embodiment
-robot/robot/qpos
-sensor/head_camera/rgb
-view/description
-```
-
-`TASK_KEYS []` 表示没有额外的任务读数。`QPOS 16 IMAGES 1` 表示收到 16 个关节位置值和一张图像。`ATTACHMENTS` 显示 `rgb`、`png` 和 `[480, 640, 3]`。换任务后应以当前授权为准。
+配置完成后，运行[无模型验证示例](/zh/docs/roborsibench/verify-grants)，检查实际授权键、关节位置和 RGB 图像的形状。
 
 ## 编写允许键规则
 
@@ -103,26 +235,26 @@ sensors:
   scanner: [result]
 ```
 
-切换到超市 A5 并使用新的输出目录。`self.task_observation_keys()` 返回额外的任务键。先确认路径存在，再在 `interact` 中随本帧一起请求。
+切换到超市 A5 并使用新的输出目录。`self.api.policy_available_keys` 返回额外的任务键。先确认路径存在，再在 `interact` 中随本帧一起请求。
 
 ```python
 key = "sensor/scanner/result"
-if key in self.task_observation_keys():
-    obs, images = await self.observe(
-        fields=["qpos"], cameras={}, include=["step_budget"], task_keys=[key]
-    )
-    print(obs["task_observations"][key])
+if key in self.api.policy_available_keys:
+    data = (await self.api.read(["exam/frame", key])).result
+    print(data[key])
 ```
 
 ## 默认读取与排错
 
-`self.observe()` 默认优先选头部 RGB，缺少该视角时选择首个有 RGB 的相机。`include: [step_budget]` 可以省去图像附件。需要深度或特定相机时，在代码中[按帧选择通道](/zh/docs/roborsibench/observations)。
+分阶段示例策略优先选头部 RGB，缺少该视角时选择首个有 RGB 的相机。`include: [step_budget]` 可以省去图像附件。需要深度或特定相机时，在代码中[按帧选择通道](/zh/docs/roborsibench/observations)。
 
 | 现象 | 检查项 |
 | --- | --- |
-| 配置加载失败 | 使用 `policy.observation.sensors`。旧的顶层 `allowed_observation`、`policy.rollout_observation.cameras` 和 `ref` 都会被拒绝。 |
+| 配置加载失败 | 相机和传感器授权写在 `policy.observation.sensors`，默认取帧内容由 `policy.rollout_observation.fields` 和 `include` 选择 |
 | `PERMISSION_DENIED` | 核对最终授权，移除未授权字段。批量读取中有一个键越权就会拒绝整次请求。 |
 | 相机已授权但没有图像 | 确认 `include` 包含 `images` 并选择了已授权的 RGB 或深度通道。仅选择标定参数不会返回像素。 |
-| `KEYS` 没有 `exam/frame` | `exam/` 元数据单独校验。使用 `await self.interface.read("exam/frame")` 读取帧号，`exam/seed` 和 `exam/generation` 仅在 Playground 可用。 |
+| 缺少 `exam/frame` | 核实宿主和 SDK 均使用统一接口。`exam/seed` 和 `exam/generation` 只在练习可用 |
 
 正式评测使用指定配置。上面的自定义配置用于本地接入验证。
+
+自定义策略在 `interact()` 中用 [api.read](/zh/docs/roborsibench/api-read#apiread) 选择每次读取的完整路径。

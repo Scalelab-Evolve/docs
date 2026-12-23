@@ -116,7 +116,6 @@ import asyncio
 import http.client
 import json
 from pathlib import Path
-from uuid import uuid4
 from plugin.RoboRSIBench.policy.base_policy import BasePolicy
 
 PORT = json.loads(Path(__file__).with_name("ports.json").read_text())["sam"]
@@ -134,21 +133,20 @@ def segment(png):
 
 class Policy(BasePolicy):
     async def interact(self):
-        obs, images = await self.observe()
-        png = next(data for meta, data in zip(obs["attachments"], images, strict=True)
-                   if meta["field"] == "rgb" and meta["format"] == "png")
-        async with self.interface.model_attempt(
-            request_id=uuid4().hex, role="vision", model="local-sam"
-        ):
+        api = self.api
+        key = next(k for k in api.policy_available_keys if k.startswith("sensor/") and k.endswith("/rgb"))
+        response = await api.read(key, encoded=True)
+        packet, images = response.result, response.attachments
+        png = images[packet["items"][key]["index"]]
+        request = api.model.request(role="vision", model="local-sam")
+        async with request.attempt():
             result = await asyncio.to_thread(segment, png)
         print("SAM OK", PORT, result, flush=True)
-        if obs["phase"] == "practice":
-            await self.submit({"status": "give_up"})
+        if api.phase == "playground":
+            attempt = (await api.give_up(include_settled_attempt=True)).result
+            await self.submit("give_up", generation=attempt["generation"])
         else:
-            await self.interface.call("give_up", {"seed_mode": "same"})
-
-    async def on_exam_finalizing(self, notice):
-        await self.interface.call("give_up", {"seed_mode": "same"})
+            await self.api.give_up()
 PY
 ```
 

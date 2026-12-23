@@ -1,0 +1,113 @@
+---
+title: "BasePolicy / SimplePolicy"
+description: "策略入口、主循环和交卷方法。"
+---
+
+## run_policy
+
+```text
+async run_policy(
+    policy_type: type[BasePolicy],
+    socket_path: str | Path | None = None,
+    *,
+    connection: socket.socket | None = None,
+    receipt_connection: socket.socket | None = None,
+    policy_config: dict | None = None,
+) -> None
+```
+
+`policy_type` 必须是 `BasePolicy` 子类。传 Unix 套接字路径 `socket_path: str | Path` 或已连接的 `connection: socket.socket`，二选一。`receipt_connection` 是可选的独立回执套接字，`policy_config` 是可选字典。运行器创建策略，依次等待握手和主循环，最后关闭连接，返回 `None`。平台已调用此函数。
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import run_policy
+
+async def custom_runner(Policy, socket_path):
+    await run_policy(Policy, socket_path)
+```
+
+## BasePolicy
+
+```text
+BasePolicy(api: PolicyClient)
+```
+
+抽象基类。运行器把已连接的客户端传给子类。用 `self.api` 调用服务端方法，用 `self.policy_config: dict` 读取策略配置。唯一必须实现的方法是 `interact()`。
+
+## self.handshake
+
+```text
+async self.handshake() -> tuple[str, ...]
+```
+
+运行器在 `interact()` 前自动调用。返回 `self.api.policy_available_keys`，策略直接从该属性选择要读取的键。
+
+## self.interact
+
+```text
+async self.interact() -> Any
+```
+
+每个节点或盲考种子调用一次。策略自行安排读取、模型推理、动作、重试和提交。运行器忽略返回值。以下最小示例读取题面并放弃本次尝试。
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import BasePolicy
+
+class Policy(BasePolicy):
+    async def interact(self):
+        api = self.api
+        print((await api.read("exam/instruction")).result)
+        if api.phase == "exam":
+            return await api.give_up()
+        attempt = (await api.give_up(include_settled_attempt=True)).result
+        return await self.submit("give_up", generation=attempt["generation"])
+```
+
+## self.read_kinematics
+
+```text
+async self.read_kinematics(arm: str) -> dict
+```
+
+策略侧辅助函数调用 `(await self.api.read("view/kinematics")).result`，从 `models` 中取指定臂的模型。模型缺失时抛出 `ValueError`，越权时抛出 `ToolError`。要求 `kinematics` 授权。`arm: str` 为已发布臂名，例如 `"left"`，不带 `_ee` 后缀。
+
+返回 `dict`。`joint_names: list[str]` 对应链上的关节顺序。`lower`、`upper` 为等长数值列表，无穷边界为 `None`。`segments` 的每行依次为 4×4 原点变换、关节类型、轴向量或 `None`、关节索引。`gripper` 从夹爪关节名映射到闭合与张开端点。
+
+```python
+arm = await self.read_kinematics("left")
+print(list(zip(arm["joint_names"], arm["lower"], arm["upper"], strict=True)))
+```
+
+## self.submit
+
+```text
+async self.submit(
+    status: str | None = None,
+    *,
+    generation: int | None = None,
+    reason: str | None = None,
+    declaration_source: str | None = None,
+) -> Response
+```
+
+仅在练习节点最终交卷时显式调用。参数与 [api.finish](/zh/docs/roborsibench/api-submit#apifinish) 一致，`response.result` 为 `{"submitted": True}`。`status` 可选 `"done"`、`"give_up"` 或 `None`。跨重置声明时传已结算的 `generation`。需要保存经验时可在子类中覆盖此方法。
+
+```python
+from pathlib import Path
+
+async def submit(self, *args, **kwargs):
+    Path("experience.txt").write_text(self.notes, encoding="utf-8")
+    return await super().submit(*args, **kwargs)
+```
+
+## SimplePolicy
+
+```text
+SimplePolicy(api: PolicyClient)
+async SimplePolicy.interact(self) -> Response | None
+```
+
+继承 `BasePolicy`，用 `api.model.open(agent="codex", sandbox="read-only")` 打开一次会话。每轮通过 `api.read` 和 `api.model.coding` 选择动作或声明。练习结算后提交对应的 `generation`。盲考在 `done` 或 `give_up` 后结束。正常返回提交回执，盲考墙钟到期返回 `None`。把下面一行保存为 `agent.py` 即可运行，需配置宿主 Codex。
+
+```python
+from plugin.RoboRSIBench.policy.base_policy import SimplePolicy as Policy
+```
