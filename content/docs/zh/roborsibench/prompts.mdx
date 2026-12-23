@@ -101,19 +101,8 @@ state = (await api.read(["exam/prompts", "exam/step_budget", "exam/frame"])).res
 print(info["instruction"], state["exam/step_budget"])
 ```
 
-## 内置策略的角色提示词
+## SimplePolicy 的决策提示词
 
-[内置策略](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py)通过[四组角色提示词](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/stages.yml)分别实现练习规划、练习执行、考试规划和考试执行。以下角色划分和文件名属于示例实现。自定义策略可采用其他学习方法和存储格式。
+[agent.py](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py) 每轮读取 `exam/prompts` 中的 `system` 和 `task`。若 `task_includes_instruction` 为真，策略省去单独的 `exam/instruction`，避免重复发送题目。策略将当前观测、上一动作回执摘要或错误放入 JSON，图像作为附件传给同一个 Codex 会话。
 
-| 阶段 | 提示词与输入 | 输出和去向 |
-| --- | --- | --- |
-| 练习提出方法 | `playground.propose` 读取当前观测、已评分的方法和笔记 | 提出一个包含观察线索、动作和验证方式的短方案。模型返回文本 `FINISH` 时，策略将它转换为 `finish` 工具调用 |
-| 练习执行 | `playground.act` 读取方案、最新观测、上次回执和笔记 | 每轮选择一个工具。可选的 `notes` 写入 `playground-notes.txt`。结算后，`on_tool_result` 把 `procedure`、`closed_by`、`score` 追加到 `experience.json`，清空当前方案，回到提出方法这一步 |
-| 考试规划 | `exam.plan` 读取本种子的第一帧、继承的方法和笔记 | 选择适用经验并调整方案。没有适用经验时，直接根据当前观测制定计划 |
-| 考试执行 | `exam.act` 使用计划、笔记、当前观测和上次回执 | 每轮返回一个 `{"tool": "...", "args": {}}`。根据证据调整动作，最终声明 `done` 或 `give_up` |
-
-**复核角色提示词示例**
-
-> 对照题面逐项检查目标身份、结束状态和全程约束。每项列出可见证据和仍不确定之处。若证据不足，说明下一次观察需要确认什么。
-
-复核结果供策略决策使用。策略负责选择已开放的工具，并在判定任务完成后发出 `done`。最终判定由宿主独立执行 Check。
+模型每轮返回一个 `action` 或 `status`。动作执行后重新读取观测，冻结帧只接受 `done` 或 `give_up`。自定义策略可以在 `interact()` 中修改决策提示词，在 `submit()` 中保存经验。

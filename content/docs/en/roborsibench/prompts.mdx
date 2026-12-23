@@ -101,19 +101,8 @@ state = (await api.read(["exam/prompts", "exam/step_budget", "exam/frame"])).res
 print(info["instruction"], state["exam/step_budget"])
 ```
 
-## Role prompts in the bundled policy
+## Decision prompts in SimplePolicy
 
-The [bundled policy](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py) defines [four role prompts](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/stages.yml) for planning and execution in the Playground and Exam phases. The roles and filenames below are specific to this implementation. Custom policies may use different learning methods and storage formats.
+[agent.py](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/base_policy/agent.py) reads `system` and `task` from `exam/prompts` each turn. When `task_includes_instruction` is true, it omits the separate `exam/instruction` to avoid repeating the task. It sends observations and a summary of the last action or error as JSON, with images attached to the same Codex session.
 
-| Stage | Prompt and inputs | Output and destination |
-| --- | --- | --- |
-| Propose in the Playground | `playground.propose` receives observations, scored procedures and notes | Suggest a short procedure with observable cues, actions and a verification step. The policy converts the model's text `FINISH` into a `finish` tool call |
-| Act in the Playground | `playground.act` receives the procedure, latest observation, previous result and notes | Select one tool per turn. Save optional `notes` to `playground-notes.txt`. On settlement, `on_tool_result` appends `procedure`, `closed_by` and `score` to `experience.json`, clears the current plan and returns to the proposal stage |
-| Plan in the exam | `exam.plan` receives the seed's initial observation, inherited procedures and notes | Select and adapt relevant experience. Plan directly from the current observation when none applies |
-| Act in the exam | `exam.act` receives the plan, notes, current observation and previous result | Return one `{"tool": "...", "args": {}}` per turn. Adjust actions to the evidence and eventually declare `done` or `give_up` |
-
-**Example reviewer prompt**
-
-> Check target identity, end state and continuous constraints against the instruction. For each, list visible evidence and remaining uncertainties. If evidence is missing, state what the next observation should establish.
-
-The policy uses the review as input, selects an advertised tool and submits `done` when it judges the task complete. The host independently evaluates the terminal scene with Check.
+Each turn returns one `action` or `status`. The policy reads again after acting. On a frozen frame it accepts only `done` or `give_up`. Custom policies can change decision prompts in `interact()` and save experience in `submit()`.

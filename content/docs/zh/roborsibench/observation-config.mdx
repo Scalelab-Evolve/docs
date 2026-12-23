@@ -62,9 +62,6 @@ policy:
     sensors:
       "*_camera": [rgb, depth, calibration]
       scanner: [result]
-  rollout_observation:
-    # fields: [description, qpos, arms, chassis, kinematics]
-    include: [step_budget, images]
 
 tasks:
   A1: {id: supermarket.A_get_drink, parents: []}
@@ -135,8 +132,6 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `read_path_envs` | 提供只读路径的非敏感环境变量名称列表。 |
 | `observation.fields` | 机器人字段白名单。省略时保留任务公开字段，空列表表示全部关闭。 |
 | `observation.sensors` | 传感器名称或模式到通道列表的映射。默认允许相机 RGB、深度和标定，以及扫码器读数。 |
-| `rollout_observation.fields` | 分阶段示例每轮选择的字段，默认从实际授权中筛选。 |
-| `rollout_observation.include` | 示例默认请求步数预算和图像。自定义 interact 用 read 自行选键。 |
 
 ### 机器人字段
 
@@ -148,7 +143,7 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `arms`、`chassis` | `view/arms`、`view/chassis` 返回机械臂与底盘状态。 |
 | `kinematics` | `view/kinematics` 提供 `kinematics_available` 和按臂名索引的 `models`。用 `await self.read_kinematics(arm)` 取单臂模型。`api.robot.plan_ee` 还要求 `qpos` 与 `arms`。 |
 
-`rollout_observation` 只为分阶段策略提供默认取帧选项，不增加权限。`SimplePolicy` 和显式 `api.read(keys)` 由调用者自己选键。
+`SimplePolicy` 通过 `api.read(keys)` 选择每轮输入。`policy.rollout_observation` 仅供采用 `ObservationPolicy` 的策略设置默认选项。
 
 ### 任务图 `tasks`
 
@@ -170,7 +165,7 @@ flowchart TD
     B --> G["api.policy_available_keys"]
     M["当前阶段的 exam/* 键"] --> G
     G --> C{"请求的键<br/>全部可读？"}
-    D["分阶段示例策略选键<br/>或自定义 read"] --> C
+    D["api.read(keys)"] --> C
     C -->|是| R["返回同一帧的数据"]
     C -->|否| X["整批拒绝<br/>PERMISSION_DENIED"]
     style R fill:#e0f5ed,stroke:#489b82
@@ -180,7 +175,7 @@ flowchart TD
 | 需要决定的内容 | 在哪里配置或查看 |
 | --- | --- |
 | 允许哪些机器人字段、传感器数据 | `policy.observation.fields` 和 `policy.observation.sensors` |
-| 分阶段示例策略每轮请求什么 | `policy.rollout_observation.fields` 和 `include` |
+| 每轮请求哪些键 | `api.read(keys)` |
 | 相机支持哪些通道 | 查看 `api.policy_available_keys` 中的 `sensor/<name>/…` 和 `view/camera/<name>` |
 | 哪些完整路径可以传给 `read` | `self.api.policy_available_keys`，包括任务读数和 `exam/*` |
 | 本次需要哪些视角或额外数据 | `(await self.api.read(...)).result` |
@@ -203,15 +198,12 @@ policy:
     fields: [description, qpos]
     sensors:
       head_camera: [rgb]
-  rollout_observation:
-    fields: [description, qpos]
-    include: [step_budget, images]
 YAML
 roborsibench plan --config runs/observe-a1.yml --target A1
 ```
 
 <Callout type="warn">
-重新声明 `policy.observation` 会整体替换继承的权限。仅写 `fields` 而省略 `sensors` 会关闭传感器访问。如果只想减少默认每帧读取的内容，保留原有授权，仅设置 `policy.rollout_observation`。
+重新声明 `policy.observation` 会整体替换继承的权限。仅写 `fields` 而省略 `sensors` 会关闭传感器访问。
 </Callout>
 
 ## 用无模型策略核对授权
@@ -246,11 +238,11 @@ if key in self.api.policy_available_keys:
 
 ## 默认读取与排错
 
-分阶段示例策略优先选头部 RGB，缺少该视角时选择首个有 RGB 的相机。`include: [step_budget]` 可以省去图像附件。需要深度或特定相机时，在代码中[按帧选择通道](/zh/docs/roborsibench/observations)。
+`SimplePolicy` 读取已授权的 RGB 和传感器结果。可在代码中[按帧选择通道](/zh/docs/roborsibench/observations)。
 
 | 现象 | 检查项 |
 | --- | --- |
-| 配置加载失败 | 相机和传感器授权写在 `policy.observation.sensors`，默认取帧内容由 `policy.rollout_observation.fields` 和 `include` 选择 |
+| 配置加载失败 | 核对 `policy.observation.sensors` 中的名称和通道。 |
 | `PERMISSION_DENIED` | 核对最终授权，移除未授权字段。批量读取中有一个键越权就会拒绝整次请求。 |
 | 相机已授权但没有图像 | 确认 `include` 包含 `images` 并选择了已授权的 RGB 或深度通道。仅选择标定参数不会返回像素。 |
 | 缺少 `exam/frame` | 核实宿主和 SDK 均使用统一接口。`exam/seed` 和 `exam/generation` 只在练习可用 |

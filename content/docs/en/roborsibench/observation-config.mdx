@@ -62,9 +62,6 @@ policy:
     sensors:
       "*_camera": [rgb, depth, calibration]
       scanner: [result]
-  rollout_observation:
-    # fields: [description, qpos, arms, chassis, kinematics]
-    include: [step_budget, images]
 
 tasks:
   A1: {id: supermarket.A_get_drink, parents: []}
@@ -135,8 +132,6 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `read_path_envs` | Non-secret environment variable names supplying read-only paths. |
 | `observation.fields` | Robot field allowlist. Omit to retain published fields or use an empty list to disable them. |
 | `observation.sensors` | Map sensor names or patterns to channels. Defaults permit camera RGB, depth and calibration plus scanner results. |
-| `rollout_observation.fields` | Fields requested per turn by the staged example, selected from the grant by default. |
-| `rollout_observation.include` | The example requests budget and images. Custom interact methods select keys using read. |
 
 ### Robot fields
 
@@ -148,7 +143,7 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `arms`, `chassis` | `view/arms` and `view/chassis` return arm and base state. |
 | `kinematics` | `view/kinematics` returns `kinematics_available` and `models` indexed by arm name. Use `await self.read_kinematics(arm)` to select one model. `api.robot.plan_ee` also requires `qpos` and `arms`. |
 
-`rollout_observation` supplies default selections for staged policies without granting permissions. `SimplePolicy` and explicit `api.read(keys)` calls select keys directly.
+`SimplePolicy` selects inputs with `api.read(keys)`. Only policies using `ObservationPolicy` use `policy.rollout_observation` for defaults.
 
 ### Task graph `tasks`
 
@@ -170,7 +165,7 @@ flowchart TD
     B --> G["api.policy_available_keys"]
     M["Phase-specific exam/* keys"] --> G
     G --> C{"Every requested<br/>key allowed?"}
-    D["Default selection or custom read"] --> C
+    D["api.read(keys)"] --> C
     C -->|Yes| R["Return one frame"]
     C -->|No| X["Reject the batch<br/>PERMISSION_DENIED"]
     style R fill:#e0f5ed,stroke:#489b82
@@ -180,7 +175,7 @@ flowchart TD
 | Decision | Setting or API |
 | --- | --- |
 | Permit robot fields and sensor keys | `policy.observation.fields` and `policy.observation.sensors` |
-| Select default data for each turn | `policy.rollout_observation.fields` and `include` |
+| Select keys per turn | `api.read(keys)` |
 | Which camera channels can I read? | Check `sensor/<name>/…` and `view/camera/<name>` in `api.policy_available_keys` |
 | Which paths can I pass to `read`? | `self.api.policy_available_keys` includes task readings and `exam/*` |
 | Select views or extra data for one frame | `(await self.api.read(...)).result` |
@@ -203,15 +198,12 @@ policy:
     fields: [description, qpos]
     sensors:
       head_camera: [rgb]
-  rollout_observation:
-    fields: [description, qpos]
-    include: [step_budget, images]
 YAML
 roborsibench plan --config runs/observe-a1.yml --target A1
 ```
 
 <Callout type="warn">
-A new `policy.observation` block replaces inherited permissions in full. Setting only `fields` removes sensor access. To request less data each turn while preserving permissions, override only `policy.rollout_observation`.
+A new `policy.observation` block replaces inherited permissions in full. Setting only `fields` removes sensor access.
 </Callout>
 
 ## Verify the grant without a model
@@ -246,11 +238,11 @@ if key in self.api.policy_available_keys:
 
 ## Defaults and troubleshooting
 
-The staged example prefers head RGB and falls back to the first RGB camera. Use `include: [step_budget]` to skip image attachments. For depth or a specific view, [select channels per frame](/en/docs/roborsibench/observations).
+`SimplePolicy` reads granted RGB and sensor results. You can [select channels per frame](/en/docs/roborsibench/observations).
 
 | Symptom | What to check |
 | --- | --- |
-| Configuration rejected | Set grants in `policy.observation.sensors` and default selection in `policy.rollout_observation.fields` and `include` |
+| Configuration rejected | Check names and channels in `policy.observation.sensors`. |
 | `PERMISSION_DENIED` | Compare the request with the grant. A single unauthorized key rejects the entire batch. |
 | Camera granted but no image | Include `images` and select an authorized RGB or depth channel. Calibration alone returns no pixels. |
 | Missing `exam/frame` | Check host and SDK versions. Only playground exposes `exam/seed` and `exam/generation` |

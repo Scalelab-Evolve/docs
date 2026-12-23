@@ -103,6 +103,8 @@ async def submit(self, *args, **kwargs):
 
 ## SimplePolicy
 
+Use `--policy plugin/RoboRSIBench/policy/base_policy` to load `SimplePolicy` from `agent.py`.
+
 ```text
 SimplePolicy(api: PolicyClient)
 async SimplePolicy.interact(self) -> Response | None
@@ -111,5 +113,5 @@ async SimplePolicy.interact(self) -> Response | None
 Extends `BasePolicy` and opens one `api.model.open(agent="codex", sandbox="read-only")` session. Each turn uses `api.read` and `api.model.coding` to choose an action or declaration. Playground submits the settled `generation`. An exam ends with `done` or `give_up`. Returns a receipt or `None` on exam wall timeout. Save the import below as `agent.py` and configure hosted Codex.
 
 ```python
-from plugin.RoboRSIBench.policy.base_policy import SimplePolicy as Policy
+from plugin.RoboRSIBench.policy.base_policy.agent import SimplePolicy as Policy
 ```

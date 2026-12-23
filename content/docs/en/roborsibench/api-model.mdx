@@ -100,7 +100,12 @@ Send a Responses request through the host. Returns `{"status": int, "body": ...}
 - `timeout_s` defaults to 900 seconds in `(0,3600]`. `max_retries: int=8` sets total attempts, clamped to 1–10. `no_retry=True` forces one attempt.
 
 ```python
-reply = (await api.model.responses(body={"input": "List two checks for a stable grasp."}, no_retry=True)).result
+reply = (await api.model.responses(body={
+    "model": "gpt-6.3-astra",
+    "store": False,
+    "instructions": "Answer concisely.",
+    "input": [{"role": "user", "content": "List two checks for a stable grasp."}],
+}, no_retry=True)).result
 print(reply["status"], reply["body"])
 ```
 

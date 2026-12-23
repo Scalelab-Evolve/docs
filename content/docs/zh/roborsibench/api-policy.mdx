@@ -101,6 +101,8 @@ async def submit(self, *args, **kwargs):
 
 ## SimplePolicy
 
+直接指定 `--policy plugin/RoboRSIBench/policy/base_policy` 即可加载 `agent.py` 中的 `SimplePolicy`。
+
 ```text
 SimplePolicy(api: PolicyClient)
 async SimplePolicy.interact(self) -> Response | None
@@ -109,5 +111,5 @@ async SimplePolicy.interact(self) -> Response | None
 继承 `BasePolicy`，用 `api.model.open(agent="codex", sandbox="read-only")` 打开一次会话。每轮通过 `api.read` 和 `api.model.coding` 选择动作或声明。练习结算后提交对应的 `generation`。盲考在 `done` 或 `give_up` 后结束。正常返回提交回执，盲考墙钟到期返回 `None`。把下面一行保存为 `agent.py` 即可运行，需配置宿主 Codex。
 
 ```python
-from plugin.RoboRSIBench.policy.base_policy import SimplePolicy as Policy
+from plugin.RoboRSIBench.policy.base_policy.agent import SimplePolicy as Policy
 ```

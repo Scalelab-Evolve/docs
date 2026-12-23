@@ -100,7 +100,12 @@ async api.model.responses(
 - `timeout_s` 默认 900 秒，范围 `(0,3600]`。`max_retries: int=8` 实际表示总尝试次数，限定在 1–10。`no_retry=True` 只发一次。
 
 ```python
-reply = (await api.model.responses(body={"input": "List two checks for a stable grasp."}, no_retry=True)).result
+reply = (await api.model.responses(body={
+    "model": "gpt-6.3-astra",
+    "store": False,
+    "instructions": "Answer concisely.",
+    "input": [{"role": "user", "content": "List two checks for a stable grasp."}],
+}, no_retry=True)).result
 print(reply["status"], reply["body"])
 ```
 

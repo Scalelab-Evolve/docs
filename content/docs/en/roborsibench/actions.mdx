@@ -18,7 +18,7 @@ end = (await api.read(key, ref=receipt["observation_ref"])).result
 
 ## Arm and base control
 
-Choose exactly one of `qpos` and `groups`. Check `view/description` for joint order and groups. The staged example translates the local `move_ee` tool to action arguments. Custom loops can compute joint targets with [robot.plan_ee](/en/docs/roborsibench/api-action#apirobotplan_ee) then send them through `api.action`.
+Choose exactly one of `qpos` and `groups`. Check `view/description` for joint order and groups. Custom loops can compute joint targets with [robot.plan_ee](/en/docs/roborsibench/api-action#apirobotplan_ee) then send them through `api.action`.
 
 <Diagram lang="en" title="From control targets to one action interface" chart={`
 flowchart TD

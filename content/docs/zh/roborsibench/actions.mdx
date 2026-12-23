@@ -18,7 +18,7 @@ end = (await api.read(key, ref=receipt["observation_ref"])).result
 
 ## 控制机械臂和底盘
 
-`qpos` 与 `groups` 二选一。用 `view/description` 核对关节顺序和动作组。`move_ee` 是分阶段示例策略的本地工具，适配器将其转换为动作参数。自定义循环可用 [robot.plan_ee](/zh/docs/roborsibench/api-action#apirobotplan_ee) 先求关节目标，再通过 `api.action` 下发。
+`qpos` 与 `groups` 二选一。用 `view/description` 核对关节顺序和动作组。自定义循环可用 [robot.plan_ee](/zh/docs/roborsibench/api-action#apirobotplan_ee) 先求关节目标，再通过 `api.action` 下发。
 
 <Diagram lang="zh" title="从控制目标到统一的动作入口" chart={`
 flowchart TD
