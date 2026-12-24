@@ -17,7 +17,7 @@ The minimal example uses GPU 0 and the default Linux Landlock sandbox. It requir
 
 `--policy` accepts a local directory path. For an existing policy, set `policy_dir` to its absolute path, verify the directory requirements below and run the [single-task test](/en/docs/roborsibench/quickstart). Model calls from a custom policy may incur charges.
 
-- The top-level `agent.py` must export a `Policy` class derived from `BasePolicy`. Include required modules, configuration and resources.
+- The top-level `agent.py` or `policy.py` must export a `Policy` class derived from `BasePolicy`. Include required modules, configuration and resources.
 - Keep the output directory outside the policy directory. Exclude symbolic links, caches, credentials and previous runs.
 - The server snapshots the source at startup. Source changes require a new run.
 - The CLI runs locally without uploading results. For reproducibility, include the launch command, configuration and dependency, code and asset versions with the submission.

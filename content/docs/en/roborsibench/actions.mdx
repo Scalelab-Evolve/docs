@@ -18,7 +18,7 @@ end = (await api.read(key, ref=receipt["observation_ref"])).result
 
 ## Arm and base control
 
-Choose exactly one of `qpos` and `groups`. Check `view/description` for joint order and groups. Custom loops can compute joint targets with [robot.plan_ee](/en/docs/roborsibench/api-action#apirobotplan_ee) then send them through `api.action`.
+Choose exactly one of `qpos` and `groups`. Check `view/description` for joint order and groups. Use [robot.plan_ee](/en/docs/roborsibench/api-action#apirobotplan_ee) for a single joint target. To account for static obstacles, plan a trajectory with [robot.plan_motion](/en/docs/roborsibench/api-action#apirobotplan_motion), check the remaining step budget and pass the returned `groups` to `api.action`.
 
 <Diagram lang="en" title="From control targets to one action interface" chart={`
 flowchart TD
@@ -26,6 +26,9 @@ flowchart TD
     E["EE pose"] -->|Plan first| K["api.robot.plan_ee"]
     E -->|Native EE group| G["groups"]
     K -->|Solved| G
+    E --> M["api.robot.plan_motion"]
+    Q --> M
+    M --> G
     B["Base velocity"] --> T["chassis / twist"]
     T --> G
     J --> A["api.action"]

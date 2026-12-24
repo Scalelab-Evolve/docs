@@ -5,11 +5,13 @@ description: "区分只读的策略快照和可写的经验目录，选择可跨
 
 ## 初始化一个节点
 
-先在策略目录准备 `agent.py`。从 `__file__` 找只读代码，从当前目录读写可继承的经验。把依赖授权的初始化放在握手之后，例如 `interact` 入口。练习重置时只刷新与场景相关的缓存。
+在策略目录准备 `policy.py` 或 `agent.py`，两者均可独立导出 `Policy`。同时存在时使用 `agent.py`。从 `__file__` 找只读代码，从当前目录读写可继承的经验。把依赖授权的初始化放在握手之后，例如 `interact` 入口。练习重置时只刷新与场景相关的缓存。
+
+宿主编程会话将工作区挂载到 `/workspace`。策略进程通过 `Path.cwd()` 定位工作区。提示词里的 `@<workspace>/prompts/embodiments.md` 指向当前目录下的 `prompts/embodiments.md`，可以用 `Path("prompts/embodiments.md").read_text()` 直接读取。模型编程会话通过只读的 `/code` 访问策略源码，路径由 `ROBORSIBENCH_CODE_DIR` 提供。重置后重新读取当前任务文档。
 
 <Diagram lang="zh" title="启动时读取哪些文件，重置后重新读取哪些？" chart={`
 flowchart TD
-    A["运行器启动节点"] --> C["只读源码快照<br/>code/agent.py"]
+    A["运行器启动节点"] --> C["只读源码快照<br/>code/agent.py | policy.py"]
     A --> W["输入版本或空目录<br/>workspace/"]
     C --> P["创建策略并握手"]
     W --> I
@@ -40,13 +42,13 @@ class Policy(SimplePolicy):
 
 此片段沿用`SimplePolicy` 的 Codex 循环。无需模型时使用[自定义循环](/zh/docs/roborsibench/interaction)。准备好后，用[首次运行命令](/zh/docs/roborsibench/quickstart)指定策略目录和配置。如依赖外部服务，先完成[服务健康检查](/zh/docs/roborsibench/services)。
 
-**沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。`agent.py` 的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
+**沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。入口文件的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
 
 策略进程的当前目录 `Path.cwd()` 指向可写工作区。提示词中的 `@<workspace>/` 表示相对于该目录的路径。宿主分配实际路径，逻辑目录结构如下。
 
 ```text
 code/
-  agent.py
+  policy.py
 workspace/
   prompts/
     protocol.md

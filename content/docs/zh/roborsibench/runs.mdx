@@ -7,6 +7,8 @@ description: "配置录制环境，按协议、场景或目标运行，并定位
 
 <Callout type="warn">
 本页的 `--protocol` 命令适用于支持批量评测的插件版本。请先运行 `roborsibench plan --help`。如果没有 `--protocol` 选项，请使用[单场景配置](/zh/docs/roborsibench/tasks)。基础配置和三种协议的任务图可能不同。
+
+每个场景使用一份 YAML，协议通过 `config/protocol/` 下的独立文件组合。例如 `--scene lab --protocol direct` 使用 `lab.yml` 的任务和 `protocol/direct.yml` 的调度规则。
 </Callout>
 
 启动前，将 `policy_dir` 设为[策略目录](/zh/docs/roborsibench/quickstart)的绝对路径。在 RoboEvolve 主仓根目录的同一终端内执行以下命令。
@@ -66,3 +68,21 @@ roborsibench run --protocol all --policy "$policy_dir" \
 **结果与恢复。** 每组评测的输出位于 `<输出目录>/<协议>/<场景>/`。`plan.json` 记录节点及输入版本，`report.json` 中的 `exam_scoring` 记录盲考结果。`inspect` 和 `resume` 接收具体场景目录，例如 `runs/all-protocols/direct/kitchen`。中断后，`resume` 只恢复该组评测，尚未启动的组可通过 `--protocol` 和 `--scene` 单独启动。
 
 [排查运行错误并恢复评测](/zh/docs/roborsibench/troubleshooting)
+
+## Direct 仅练习
+
+将下列内容保存为主仓的 `runs/kitchen-direct.yml`。Direct 默认先练习再考试。启用 `playground.only` 后，各目标从 `baseline` 独立开始，只生成 Playground 节点。这类运行没有 Exam 结果。
+
+```yaml
+defaults:
+  - ../plugin/RoboRSIBench/config/kitchen.yml
+  - ../plugin/RoboRSIBench/config/protocol/direct.yml
+  - _self_
+playground:
+  only: true
+  steps_limit: 6000
+```
+
+```bash
+roborsibench plan --config runs/kitchen-direct.yml --target B1
+```

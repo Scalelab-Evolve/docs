@@ -188,3 +188,7 @@ else:
 ```
 
 [Start an external service and verify metering](/en/docs/roborsibench/service-setup)
+
+## Reconcile ASPIRE usage
+
+Coordinator turns respect `playground.coding_timeout_s` and the remaining wall time. The host drains pending response streams before closing the metering scope. SAM3 and Contact-GraspNet record each send as an attempt. Retries reuse the request ID with a higher attempt number. New requests get a fresh ID. Compare logical requests and actual attempts separately.

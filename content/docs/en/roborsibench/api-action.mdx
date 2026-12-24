@@ -8,18 +8,70 @@ description: "Inspect calibration, solve IK, send trajectories and check execute
 ```text
 async api.robot.plan_ee(
     targets: dict[str, list[float]],
+    *,
+    seed_joints: dict[str, list[float]] | None = None,
 ) -> Response
 ```
 
 Solve one simultaneous frame of end-effector targets while running. Requires `qpos`, `arms` and `kinematics`. `targets: dict[str, list[float]]` must be nonempty, with one eight-element row per published arm as specified below. This call issues no motion.
+
+Use `seed_joints` to choose the initial joint positions for any subset of the target arms. For each arm, supply one finite number per joint in the order given by `view/kinematics` → `models[arm]["joint_names"]`. Omit the gripper. An arm without a seed starts from its measured positions. An unknown arm, incorrect width or invalid number is rejected with `INVALID_REQUEST`. Seeds influence the IK solution. The solver enforces joint limits and performs no collision checks.
 
 On success returns `{"joint": {"action_type": "qpos", "values": [...], "mask": [...]}, "ik_failed_arms": []}`. An unsolved arm raises `ToolError` with `code` set to `PLAN_FAILED` and names in `exc.reply["ik_failed_arms"]`.
 
 ```python
 arms = (await api.read("view/arms")).result
 left = arms["robot"]["left"]
-solution = (await api.robot.plan_ee({"left": [*left["pose"], left["gripper"]]})).result
+targets = {"left": [*left["pose"], left["gripper"]]}
+solution = (await api.robot.plan_ee(targets)).result
+names = (await api.read("view/description")).result["joint_names"]
+arm_names = (await api.read("view/kinematics")).result["models"]["left"]["joint_names"]
+seed = [solution["joint"]["values"][names.index(name)] for name in arm_names]
+solution = (await api.robot.plan_ee(targets, seed_joints={"left": seed})).result
 receipt = (await api.action(groups={"joint": solution["joint"]})).result
+```
+
+## api.robot.plan_motion
+
+```text
+async api.robot.plan_motion(
+    *,
+    targets: dict[str, list[float]] | None = None,
+    target_joints: dict[str, list[float]] | None = None,
+    start_joints: dict[str, list[float]] | None = None,
+) -> Response
+```
+
+Plan an arm trajectory in a running scene with `qpos`, `arms` and `kinematics` access. The platform selects the planner from the robot configuration. Planning issues no action and uses no action steps. Wall time still applies. Allow time for solver initialization and static geometry construction on the first request.
+
+| Parameter | Constraints |
+| --- | --- |
+| `targets` | Supply exactly one of `targets` and `target_joints`. Map each arm to an EE link pose in the environment frame, `[x,y,z,qw,qx,qy,qz,opening]`, in metres. Gripper opening transitions to the requested value (0–1). |
+| `target_joints` | Map each arm to positions in `view/kinematics` → `models[arm]["joint_names"]` order, in radians or metres. The gripper is excluded and receives no command. |
+| `start_joints` | Optional. Same format as `target_joints`, for any subset of the target arms. Omitted arms start at measured positions. Check the robot is at the specified start before execution. |
+
+On success, `response.result` contains `groups` for `api.action`, the number of frames `steps: int` and the control period `control_dt_s: float`. The joint group uses `qpos` and two arrays shaped `[steps, joint_count]` for `values` and boolean `mask`. Unspecified joints are masked out. Arms plan independently and the shorter path holds its last target. If any arm fails, no partial trajectory is returned.
+
+Planning uses static collision geometry and the robot configuration. It does not guarantee clearance from moving objects, movable doors, carried objects or another independently planned arm. Replan after moving the base, resetting or changing the scene.
+
+The SDK raises `ValueError` for both or neither goal type. Server failures raise `ToolError` with `INVALID_REQUEST` for invalid goals or joints, `TOOL_UNAVAILABLE` for missing permissions, `PLAN_FAILED` for an unsolved path or `BACKEND_ERROR` for planner failures. Check the remaining budget before execution.
+
+```python
+left = (await api.read("view/arms")).result["robot"]["left"]
+pose = [*left["pose"], left["gripper"]]
+pose[2] += 0.02
+plan = (await api.robot.plan_motion(targets={"left": pose})).result
+budget = (await api.read("exam/step_budget")).result
+if plan["steps"] <= budget["remaining"]:
+    receipt = await api.action(groups=plan["groups"])
+```
+
+```python
+async def plan_left(api, start: list[float], goal: list[float]):
+    response = await api.robot.plan_motion(
+        start_joints={"left": start}, target_joints={"left": goal},
+    )
+    return response.result
 ```
 
 ## api.action
@@ -42,7 +94,7 @@ All motion goes through this method. Supply exactly one of `qpos` and `groups`. 
 | --- | --- |
 | `qpos` | Numeric list in joint order, equivalent to a position target in the `joint` group. Radians for rotation, metres for translation |
 | `valid_mask` | Boolean list matching `qpos`. `False` skips a component. Defaults to all selected. Incompatible with `groups` |
-| `groups` | Nonempty `dict[str, dict]`. Each group requires `values` and accepts `action_type: str` (first published type by default) and a matching `mask`. One robot per stream |
+| `groups` | Nonempty `dict[str, dict]`. Each group requires `values` and accepts `action_type: str` (first published type by default) and a matching `mask`. Multiple robots can act together |
 | `steps` | Positive integer. One frame defaults to one step and can repeat. For trajectories the default and only valid count is the longest group's length |
 | `decision_basis` | Exactly `ref: str` from this attempt and `source` equal to `"explicit"` or `"last_delivered"`. Omit to leave the decision frame unlinked |
 | `capture_ref` | `bool`, default `True`. Save authorized end-frame values for a later `read`. `False` skips ordinary snapshots. Budget exhaustion still preserves the review frame. |
@@ -52,7 +104,7 @@ All motion goes through this method. Supply exactly one of `qpos` and `groups`. 
 | Group | One frame |
 | --- | --- |
 | `joint` | `qpos` or published `qvel`. Width comes from `action_types`. Use the advertised name for another robot, e.g. `cap_arm/joint` |
-| `<arm>_ee` | `pose` is env-frame `[x,y,z,qw,qx,qy,qz,opening]` in metres with a nonzero quaternion and opening from 0 to 1. Omit inactive arms. No mask or simultaneous `joint`. Both arms may act together |
+| `<arm>_ee` | `pose` is env-frame `[x,y,z,qw,qx,qy,qz,opening]` in metres with a nonzero quaternion and opening from 0 to 1. Omit inactive arms. No mask or simultaneous `joint` on the same robot. Both arms may act together |
 | Mobile `chassis` | Body-frame `twist` is `[vx,wz]` in m/s and rad/s, positive forward and counterclockwise. At least one component must be zero. Mask the whole group. A mixed frame rejects the entire stream before admission |
 | Robots publishing `chassis/pose` | `[x,y,z,qx,qy,qz,qw]` with normalized planar rotation and whole-group mask. Mobile bases require `twist` |
 
@@ -65,6 +117,25 @@ response = await api.action(
 )
 receipt = response.result
 end_qpos = (await api.read(q, ref=receipt["observation_ref"])).result
+```
+
+In Lab A3, the main gripper and the thumb of an auxiliary robot can move together. Check that `action_types` in `view/description` lists `qpos` for both groups. Build each mask in that robot’s joint order. The request costs one step and preserves all other joint targets. Use `joint` for the main robot and the published `<robot>/joint` for an auxiliary robot.
+
+```python
+desc = (await api.read("view/description")).result
+
+def one_joint(names, name, target):
+    index = names.index(name)
+    values = [0.0] * len(names)
+    values[index] = target
+    return {"action_type": "qpos", "values": values,
+            "mask": [i == index for i in range(len(names))]}
+
+thumb_names = desc["other_robots"]["pipette_arm"]["joint_names"]
+response = await api.action(groups={
+    "joint": one_joint(desc["joint_names"], "tn__2f85right_driver_joint_ag0", 0.24),
+    "pipette_arm/joint": one_joint(thumb_names, "rh_thj3", 0.35),
+})
 ```
 
 ### Action receipt

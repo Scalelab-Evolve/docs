@@ -18,7 +18,7 @@ end = (await api.read(key, ref=receipt["observation_ref"])).result
 
 ## 控制机械臂和底盘
 
-`qpos` 与 `groups` 二选一。用 `view/description` 核对关节顺序和动作组。自定义循环可用 [robot.plan_ee](/zh/docs/roborsibench/api-action#apirobotplan_ee) 先求关节目标，再通过 `api.action` 下发。
+`qpos` 与 `groups` 二选一。用 `view/description` 核对关节顺序和动作组。需要一帧关节目标时用 [robot.plan_ee](/zh/docs/roborsibench/api-action#apirobotplan_ee)。需要考虑静态障碍时用 [robot.plan_motion](/zh/docs/roborsibench/api-action#apirobotplan_motion) 规划整段轨迹，先核对剩余步数，再将返回的 `groups` 交给 `api.action`。
 
 <Diagram lang="zh" title="从控制目标到统一的动作入口" chart={`
 flowchart TD
@@ -26,6 +26,9 @@ flowchart TD
     E["末端位姿"] -->|先求解| K["api.robot.plan_ee"]
     E -->|原生末端组| G["groups"]
     K -->|求解成功| G
+    E --> M["api.robot.plan_motion"]
+    Q --> M
+    M --> G
     B["底盘速度"] --> T["chassis / twist"]
     T --> G
     J --> A["api.action"]

@@ -5,11 +5,13 @@ description: "Separate the read-only policy snapshot from writable experience an
 
 ## Initialize a node
 
-Create `agent.py` in the policy directory. Resolve read-only code from `__file__` and inherited experience from the current directory. Initialize grant-dependent state after handshake at the start of `interact`. Refresh scene-specific caches on playground reset.
+Export `Policy` from either `policy.py` or `agent.py` in the policy directory. When both exist, the runner loads `agent.py`. Resolve read-only code from `__file__` and inherited experience from the current directory. Initialize grant-dependent state after handshake at the start of `interact`. Refresh scene-specific caches on playground reset.
+
+In a hosted coding session the workspace is mounted at `/workspace`. In the policy process use `Path.cwd()`. A reference such as `@<workspace>/prompts/embodiments.md` resolves to `prompts/embodiments.md`. Read it with `Path("prompts/embodiments.md").read_text()`. A coding session can read the policy snapshot at `/code` via `ROBORSIBENCH_CODE_DIR`. Reload assignment documents after a reset.
 
 <Diagram lang="en" title="Which files are loaded at startup or refreshed on reset?" chart={`
 flowchart TD
-    A["Runner starts a node"] --> C["Read-only code<br/>code/agent.py"]
+    A["Runner starts a node"] --> C["Read-only code<br/>code/agent.py | policy.py"]
     A --> W["Input version or empty state<br/>workspace/"]
     C --> P["Construct policy and handshake"]
     W --> I
@@ -40,13 +42,13 @@ class Policy(SimplePolicy):
 
 This snippet keeps the model-backed default loop. For a model-free example use the [custom loop](/en/docs/roborsibench/interaction). Launch with the policy directory and config from [quickstart](/en/docs/roborsibench/quickstart) after any required [service checks](/en/docs/roborsibench/services).
 
-**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing `agent.py`. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
+**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing the entry module. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
 
 The policy's working directory, `Path.cwd()`, is the writable workspace. The prefix `@<workspace>/` in prompts denotes a path relative to this directory. The host assigns the physical paths at runtime. The following tree shows the logical layout.
 
 ```text
 code/
-  agent.py
+  policy.py
 workspace/
   prompts/
     protocol.md

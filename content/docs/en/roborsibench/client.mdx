@@ -13,6 +13,7 @@ Examples assume an async policy method with `api = self.api`. Client method path
 | --- | --- | --- |
 | [`api.read`](/en/docs/roborsibench/api-read#apiread) | Read live or pinned observations | `value \| dict \| tuple` |
 | [`api.robot.plan_ee`](/en/docs/roborsibench/api-action#apirobotplan_ee) | Solve EE targets for joint commands | `dict` |
+| [`api.robot.plan_motion`](/en/docs/roborsibench/api-action#apirobotplan_motion) | Plan arm trajectories | `dict` |
 | [`api.action`](/en/docs/roborsibench/api-action#apiaction) | Send joint, EE or base commands | `dict` |
 | [`api.navigation.map`](/en/docs/roborsibench/api-action#apinavigationmap) | Inspect the explored map and limits | `dict` |
 | [`api.done`](/en/docs/roborsibench/api-submit#apidone) | Declare completion | `int \| float \| dict` |

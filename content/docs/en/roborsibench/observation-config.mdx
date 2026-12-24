@@ -62,6 +62,7 @@ policy:
     sensors:
       "*_camera": [rgb, depth, calibration]
       scanner: [result]
+      navigation: [map]
 
 tasks:
   A1: {id: supermarket.A_get_drink, parents: []}
@@ -75,7 +76,7 @@ tasks:
   C1: {id: supermarket.C_get_dated_product, parents: [B1, B2]}
   C2: {id: supermarket.C_open_freezer_get_drink, parents: [B1, B3]}
 
-prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
+prompt_template: plugin/RoboRSIBench/config/prompts/templates/base.yml
 ```
 
 ## Configuration fields
@@ -98,7 +99,7 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `playground.seeds` | Distinct nonnegative seeds available for playground. |
 | `exam.seeds` | Individually scored seeds, distinct and disjoint from playground. |
 | `playground.only` | Schedule playground only. |
-| `exam.separate_seeds` | Start a separate runtime per exam seed. Enabled by the lab preset. |
+| `exam.separate_seeds` | Start a separate runtime per exam seed. Enabled by the built-in protocols. |
 | `tools` | Candidate tools filtered by phase and task capabilities. |
 | `model_env` | Model environment variable names passed to the policy. Supply names only. |
 | `gpus` | Distinct GPU indices or UUIDs. |
@@ -125,13 +126,13 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 
 | Setting | Meaning |
 | --- | --- |
-| `path` | Directory containing agent.py, relative to its declaring YAML. CLI --policy takes precedence. |
+| `path` | Directory containing `agent.py` or `policy.py`, relative to its declaring YAML. CLI --policy takes precedence. |
 | `params` | Custom parameter mapping passed to the policy. |
 | `cuda` | Allow the sandboxed policy to access its assigned GPU. Simulation uses gpus. |
 | `read_paths` | Additional read-only sandbox paths. |
 | `read_path_envs` | Non-secret environment variable names supplying read-only paths. |
 | `observation.fields` | Robot field allowlist. Omit to retain published fields or use an empty list to disable them. |
-| `observation.sensors` | Map sensor names or patterns to channels. Defaults permit camera RGB, depth and calibration plus scanner results. |
+| `observation.sensors` | Map sensor names or patterns to channels. Defaults permit camera RGB, depth and calibration as well as scanner results and the navigation map. |
 
 ### Robot fields
 
@@ -212,8 +213,11 @@ Run the [model-free example](/en/docs/roborsibench/verify-grants) to check actua
 
 ## Write permission rules
 
+Tasks declare public entities in `policy_available_entity`. The evaluation config selects fields via `policy.observation`. The launcher enables requested depth for authorized cameras. Only available keys enter the final grant. Request `[rgb, depth, calibration]` for head and wrist cameras. Read depth and `view/camera/<name>` in one `api.read` call and refresh the wrist extrinsics after arm motion.
+
 - `fields` accepts `description`, `qpos`, `target_qpos`, `qvel`, `arms`, `chassis` and `kinematics`. Omit it to retain published robot fields. Set `fields: []` to clear this group.
-- Each entry under `sensors` maps a case-sensitive name or pattern to a list of exact keys. Only sensor names support `*` and `?`. Quote patterns starting with an asterisk.
+- `actors` selects fields by actor name, for example `actors: {cup: [pose]}`. Reading `actor/cup/pose` also requires the task to publish `actor/cup`. Actor readings default to disabled.
+- Each entry under `sensors` maps a case-sensitive name or pattern to a list of exact keys. Only entity names support `*` and `?`. Quote patterns starting with an asterisk.
 - Matching patterns contribute a union of keys. An exact name overrides every pattern. An empty list disables that sensor.
 - Camera channels include `rgb`, `depth` and `calibration`. Calibration covers `intrinsic_matrices`, `pos_w` and `quat_w_world` when available. The scanner’s `result` maps to `sensor/scanner/result`.
 
@@ -250,3 +254,7 @@ if key in self.api.policy_available_keys:
 Use this custom configuration for local integration checks. Keep the prescribed configuration for official evaluations.
 
 In `interact()` use [api.read](/en/docs/roborsibench/api-read#apiread) to select the paths to read.
+
+## Navigation maps for mobile bases
+
+Request `sensor/navigation/map` with `policy.observation.sensors.navigation: [map]`. Enable the `navigation.map` tool and grant chassis fields and navigation head camera RGB. The scene must support mapping. Setting `navigation: []` disables both the map observation and the map tool. Check the handshake keys before requesting a map.

@@ -10,7 +10,7 @@ description: "从服务端调度到客户端交卷，追踪策略在哪个进程
 | 组件 | 作用范围 | 职责 |
 | --- | --- | --- |
 | 评测服务端（Exam Server） | 整次评测 | 调度任务节点、推进仿真、管理预算与经验版本、执行 Check 并汇总结果 |
-| 评测客户端（Exam Client） | 一个练习会话或一个考试种子 | 建立通信通道、启用沙盒、加载 `agent.py` 并运行策略 |
+| 评测客户端（Exam Client） | 一个练习会话或一个考试种子 | 建立通信通道、启用沙盒、加载 `agent.py` 或 `policy.py` 并运行策略 |
 | 策略（Policy） | 当前客户端进程 | 通过 `self.api` 访问授权接口，执行决策循环并提交结果 |
 | 外部模型服务 | 由操作者独立管理 | 加载模型权重，接收策略发出的推理请求并返回结果 |
 
@@ -20,8 +20,8 @@ flowchart TB
     G["宿主 Codex 网关<br/>model.call · model.coding"]
     subgraph C["Exam Client · 策略沙盒"]
         API["PolicyClient · self.api"]
-        P["agent.py · Policy"]
-        K["Codebase<br/>agent.py · ports.json"]
+        P["agent.py / policy.py · Policy"]
+        K["Codebase<br/>Policy · ports.json"]
         W["Workspace<br/>可写经验 · 只读题面"]
         API <--> P
         K --> P
@@ -37,7 +37,7 @@ flowchart TB
 
 **使用 Codex 时必须通过评测宿主发起请求。** 绕过宿主的调用无法计入 Codex token 消耗。
 
-**沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。`agent.py` 的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
+**沙盒边界。** [客户端启动器](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py)在连接评测服务端后启用 Landlock 和 seccomp。策略入口的模块导入、顶层代码和策略执行均受沙盒限制。内置 `model.coding` 会话由宿主在独立环境中运行。
 
 **端口配置。** 图中虚线表示 `ports.json` 的两条读取路径。操作者在评测前手动启动外部服务。服务读取策略源目录中的配置，策略读取同一文件在本次评测中的只读快照。
 
@@ -52,7 +52,7 @@ sequenceDiagram
     S->>C: 启动 runner，指定目录
     C->>S: 连接请求与回执通道
     C->>C: 启用沙盒
-    C->>P: 导入 agent.py，创建 Policy
+    C->>P: 导入策略入口，创建 Policy
     P->>S: 自动握手
     S-->>P: 当前阶段、观测权限
     loop 直至决定重试或交卷

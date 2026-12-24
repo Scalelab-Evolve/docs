@@ -25,7 +25,7 @@ bench=plugin/RoboRSIBench
 roborsibench plan --config "$bench/config/supermarket.yml" --target C2 --include-task-graph
 ```
 
-在 `task_graph` 中查看任务 ID 和前置关系，在 `nodes` 中查看实际执行顺序。超市 C2 会安排前置练习，厨房和实验室配置则将各个任务独立调度。需要一次选择多个任务时，可以重复指定 `--target`。 以上为单场景基础配置。`--protocol transfer` 对三个场景均应用前置关系。
+在 `task_graph` 中查看任务 ID 和前置关系，在 `nodes` 中查看实际执行顺序。三个场景各自维护前置图。Transfer 按图安排练习，Direct 和 Zero-shot 独立运行各题。可重复指定 `--target` 选择多题。
 
 如果想了解策略会看到哪些指令，可以先在本地预览一份示例提示。
 
@@ -34,3 +34,9 @@ python "$bench/core/prompts/compose.py" "$bench/config/prompts/examples/kitchen.
 ```
 
 [查看三种协议的调度差异](/zh/docs/roborsibench/protocols)
+
+## 核对场景与评分
+
+- **超市**　使用 `supermarket.*` ID。随机化同时依赖任务全名和种子。复现实验时请保留版本、完整 ID 和种子。C2 要求完全打开冷柜门，再移出指定饮料并稳定保持。仅让门开始移动无法通过检查。
+- **厨房**　B3 的咖啡罐、勺和颗粒随台面布局一起定位。检查同时考虑杯子的位置、实际进入杯内并留下的颗粒和勺子的最终状态。以当前观测判断摆放结果。
+- **实验室**　查看 `prompts/instruction.md` 指向的 `resources/` 设备说明图。重新开始后再次读取当前说明。C2 须在热循环仪显示完成后按时松开旋钮、释放锁扣并完全开盖，再转移样品。

@@ -25,7 +25,7 @@ bench=plugin/RoboRSIBench
 roborsibench plan --config "$bench/config/supermarket.yml" --target C2 --include-task-graph
 ```
 
-Read `task_graph` for task IDs and parent relationships. The `nodes` section shows the actual schedule. Supermarket C2 has prerequisite Playground sessions. The kitchen and laboratory configurations schedule each selected task independently.
+Read `task_graph` for task IDs and prerequisites and `nodes` for the actual schedule. Each scene supplies its own graph. Transfer schedules prerequisites. Direct and Zero-shot run tasks independently. Repeat `--target` to select multiple tasks.
 
 Repeat `--target` to select multiple tasks. These are the base scene configurations. The `--protocol transfer` preset applies prerequisite graphs to all three scenes.
 
@@ -36,3 +36,9 @@ python "$bench/core/prompts/compose.py" "$bench/config/prompts/examples/kitchen.
 ```
 
 [Compare protocol graphs](/en/docs/roborsibench/protocols)
+
+## Check scene and scoring behavior
+
+- **Supermarket** uses `supermarket.*` IDs. Layout sampling uses the full task ID and the seed. Save the revision, ID and seed for replay. In C2, fully open the freezer, remove the requested drink and hold it steady. A small initial movement of the door is insufficient.
+- **Kitchen** B3 places the jar, spoon and coffee granules relative to the counter layout. The Check considers cup placement, the granules retained in the cup and the final state of the spoon. Use the current observation to verify placement.
+- **Laboratory** reference diagrams are linked from `prompts/instruction.md` into `resources/`. Read them again after a restart. In C2, wait for the thermal cycler to indicate completion, loosen the knob, release the latch and fully open the lid within the time limit before transferring the sample.

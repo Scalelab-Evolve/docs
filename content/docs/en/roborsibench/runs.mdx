@@ -7,6 +7,8 @@ description: "Configure recording, launch one or more protocols and find per-sce
 
 <Callout type="warn">
 These `--protocol` commands require a build with batch evaluation support. Check `roborsibench plan --help` first. If the option is absent, use [a single-scene configuration](/en/docs/roborsibench/tasks). The base graph may differ from a protocol graph.
+
+Each scene has one YAML file. Compose it with a protocol in `config/protocol/`. For example, `--scene lab --protocol direct` uses the tasks in `lab.yml` and the schedule in `protocol/direct.yml`.
 </Callout>
 
 Before launching, set `policy_dir` to the absolute path of your [policy directory](/en/docs/roborsibench/quickstart). Run the commands in the same shell from the RoboEvolve root.
@@ -74,3 +76,21 @@ Use a fresh output directory for each invocation. Use `--protocol` separately fr
 Pass a specific campaign directory, such as `runs/all-protocols/direct/kitchen`, to `inspect` or `resume`. Resuming an interrupted campaign restores that campaign only. Start any remaining campaigns individually with `--protocol` and `--scene`.
 
 [Troubleshoot and resume](/en/docs/roborsibench/troubleshooting)
+
+## Playground-only Direct
+
+Save this as `runs/kitchen-direct.yml` in the RoboEvolve root. Direct normally evaluates each task after Playground. With `playground.only`, every selected task starts independently from `baseline` and creates only a Playground node. These runs produce no Exam result.
+
+```yaml
+defaults:
+  - ../plugin/RoboRSIBench/config/kitchen.yml
+  - ../plugin/RoboRSIBench/config/protocol/direct.yml
+  - _self_
+playground:
+  only: true
+  steps_limit: 6000
+```
+
+```bash
+roborsibench plan --config runs/kitchen-direct.yml --target B1
+```

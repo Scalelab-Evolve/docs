@@ -2,6 +2,7 @@
   "pagesIndex": "../services",
   "defaultOpen": false,
   "pages": [
-    "../service-setup"
+    "../service-setup",
+    "../aspire"
   ]
 }

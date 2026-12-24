@@ -56,10 +56,10 @@ Check the interpreter and Isaac Lab source paths. If imports fail or CUDA is una
 The source repositories currently require access. Sign in to GitHub and verify access to both [RoboEvolve](https://github.com/Scalelab-Evolve/RoboEvolve) and [RoboRSIBench](https://github.com/Scalelab-Evolve/RoboRSIBench) before cloning. If Git reports `Repository not found`, check your account and organization permissions.
 </Callout>
 
-Clone the benchmark at the revision selected by RoboEvolve. Run the rest of this guide from the RoboEvolve root. For an existing checkout, use `git submodule update --init --recursive` there.
+Clone the benchmark at the revision selected by RoboEvolve. Run the rest of this guide from the RoboEvolve root. For an existing checkout, use `git submodule update --init -- plugin/RoboRSIBench` there.
 
 ```bash
-git clone --recurse-submodules https://github.com/Scalelab-Evolve/RoboEvolve.git
+git clone --recurse-submodules=plugin/RoboRSIBench https://github.com/Scalelab-Evolve/RoboEvolve.git
 cd RoboEvolve
 git submodule status plugin/RoboRSIBench
 ```
@@ -122,3 +122,18 @@ python -c "from roboevolve.engine.physics.meshplane import load_meshplane; print
 git -C "$ISAACLAB_ROOT" apply --check "$PWD/script/patches/isaaclab-explicit-worlds.patch" &&
 git -C "$ISAACLAB_ROOT" apply "$PWD/script/patches/isaaclab-explicit-worlds.patch"
 ```
+
+## Isaac Lab path lookup and OVRTX checks
+
+Identify the Isaac Lab source checkout used by the runtime. The patches below cover USD lookup, camera row order, rigid-body and camera path resolution, and heterogeneous Newton shapes. Apply the camera row-order patch before camera resource paths. Check compatibility first. Skip each patch that is already applied or fails the check, then restart Kit after changes.
+
+```bash
+sdk="${ISAACLAB_ROOT:-$PWD/.cache/IsaacLab}"
+for patch in isaaclab-direct-prim-lookup isaaclab-camera-row-order isaaclab-camera-resource-paths \
+  isaaclab-physx-resource-paths isaaclab-newton-heterogeneous-shapes isaaclab-newton-frame-paths; do
+  file="$PWD/script/patches/$patch.patch"
+  git -C "$sdk" apply --check "$file" && git -C "$sdk" apply "$file"
+done
+```
+
+Start with `config/world/render/ovrtx.yml`. After a reset, verify that each environment shows its own current labels and displays. Check rigid-body scale against object bounds to catch double scaling. The task package includes the laboratory control diagrams. Review GPU indices and the environment count per worker before using the multi-GPU example `ovrtx_256.yml`.

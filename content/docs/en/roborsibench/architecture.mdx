@@ -10,7 +10,7 @@ The `roborsibench run` command starts an evaluation with the following component
 | Component | Scope | Responsibilities |
 | --- | --- | --- |
 | Exam Server | Evaluation run | Schedule task nodes, advance simulation, manage budgets and experience versions, run Check and aggregate results |
-| Exam Client | One Playground session or exam seed | Connect to the server, apply the sandbox, load `agent.py` and run the policy |
+| Exam Client | One Playground session or exam seed | Connect to the server, apply the sandbox, load `agent.py` or `policy.py` and run the policy |
 | Policy | Current client process | Access authorized operations through `self.api`, run the decision loop and submit results |
 | External model service | Independent operator-managed process | Load model weights, handle policy inference requests and return results |
 
@@ -20,8 +20,8 @@ flowchart TB
     G["Host Codex gateway<br/>model.call · model.coding"]
     subgraph C["Exam Client · Policy sandbox"]
         API["PolicyClient · self.api"]
-        P["agent.py · Policy"]
-        K["Codebase<br/>agent.py · ports.json"]
+        P["agent.py / policy.py · Policy"]
+        K["Codebase<br/>Policy · ports.json"]
         W["Workspace<br/>Memory + task inputs"]
         API <--> P
         K --> P
@@ -37,7 +37,7 @@ flowchart TB
 
 **All Codex calls must go through the evaluation host.** The benchmark cannot meter tokens for calls that bypass the host.
 
-**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing `agent.py`. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
+**Sandbox boundary.** The [client runner](https://github.com/Scalelab-Evolve/RoboRSIBench/blob/main/policy/runner.py) connects to the server and applies Landlock and seccomp before importing the policy entry point. The restrictions cover module imports, top-level code and policy execution. The host runs built-in `model.coding` sessions in a separate environment.
 
 **Port configuration.** The dotted lines indicate two uses of `ports.json`. The operator starts the external service before evaluation. The service reads the file from the policy source directory. The policy reads the copy in the run's read-only snapshot.
 
@@ -52,7 +52,7 @@ sequenceDiagram
     S->>C: Start runner in workspace
     C->>S: Connect request and receipt channels
     C->>C: Apply sandbox
-    C->>P: Import agent.py and create Policy
+    C->>P: Import the policy entry point and create Policy
     P->>S: Automatic handshake
     S-->>P: Phase and observation grants
     loop Until retry or submission

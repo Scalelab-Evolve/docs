@@ -62,6 +62,7 @@ policy:
     sensors:
       "*_camera": [rgb, depth, calibration]
       scanner: [result]
+      navigation: [map]
 
 tasks:
   A1: {id: supermarket.A_get_drink, parents: []}
@@ -75,7 +76,7 @@ tasks:
   C1: {id: supermarket.C_get_dated_product, parents: [B1, B2]}
   C2: {id: supermarket.C_open_freezer_get_drink, parents: [B1, B3]}
 
-prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
+prompt_template: plugin/RoboRSIBench/config/prompts/templates/base.yml
 ```
 
 ## 逐项说明
@@ -98,7 +99,7 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 | `playground.seeds` | 练习可用的非负整数种子，列表内不重复。 |
 | `exam.seeds` | 盲考逐个计分的种子，彼此不同且与练习池互斥。 |
 | `playground.only` | 只生成练习节点。 |
-| `exam.separate_seeds` | 每个盲考种子独立启动 Runtime。实验室预设开启此项。 |
+| `exam.separate_seeds` | 每个盲考种子独立启动 Runtime。内置协议开启此项。 |
 | `tools` | 公开操作的候选列表，宿主按阶段与任务能力筛选。 |
 | `model_env` | 允许传入策略进程的模型环境变量名列表。只填名称。 |
 | `gpus` | 可用 GPU 编号或 UUID，不能重复。 |
@@ -125,13 +126,13 @@ prompt_template: plugin/RoboRSIBench/config/prompts/templates/supermarket.yml
 
 | 配置项 | 作用 |
 | --- | --- |
-| `path` | 包含 agent.py 的策略目录，相对声明它的 YAML 解析。命令行 --policy 优先。 |
+| `path` | 包含 `agent.py` 或 `policy.py` 的策略目录，相对声明它的 YAML 解析。命令行 --policy 优先。 |
 | `params` | 提供给策略的自定义参数字典。 |
 | `cuda` | 允许沙盒内的策略进程访问分配的 GPU。仿真设备由 gpus 选择。 |
 | `read_paths` | 沙盒额外只读路径列表。 |
 | `read_path_envs` | 提供只读路径的非敏感环境变量名称列表。 |
 | `observation.fields` | 机器人字段白名单。省略时保留任务公开字段，空列表表示全部关闭。 |
-| `observation.sensors` | 传感器名称或模式到通道列表的映射。默认允许相机 RGB、深度和标定，以及扫码器读数。 |
+| `observation.sensors` | 传感器名称或模式到通道列表的映射。默认允许相机 RGB、深度和标定、扫码器读数和导航地图。 |
 
 ### 机器人字段
 
@@ -212,7 +213,10 @@ roborsibench plan --config runs/observe-a1.yml --target A1
 
 ## 编写允许键规则
 
+任务用 `policy_available_entity` 声明公开实体。评测配置用 `policy.observation` 选择键。启动器按请求为授权相机启用深度，最终授权只包含实际可读的键。头部和腕部相机都可请求 `[rgb, depth, calibration]`。用一次 `api.read` 读取同帧深度和 `view/camera/<name>`。手臂运动后需更新腕部相机外参。
+
 - `fields` 可选 `description`、`qpos`、`target_qpos`、`qvel`、`arms`、`chassis` 和 `kinematics`。省略时保留任务公开的机器人字段。`fields: []` 清空这组字段。
+- `actors` 按物体名称配置精确键，例如 `actors: {cup: [pose]}`。只有任务显式开放 `actor/cup` 时才可能读到 `actor/cup/pose`。默认关闭全部物体读数。
 - `sensors` 的左侧写传感器名称或区分大小写的模式，右侧写精确键名列表。只有名称允许使用 `*` 和 `?`。以星号开头的模式必须加引号。
 - 同时命中多个模式时取并集。精确名称优先于所有模式。空列表可以单独关闭某个传感器。
 - 相机可选 `rgb`、`depth` 和 `calibration`。标定权限对应 `intrinsic_matrices`、`pos_w` 和 `quat_w_world`，需任务本身提供。扫码器的 `result` 对应 `sensor/scanner/result`。
@@ -250,3 +254,7 @@ if key in self.api.policy_available_keys:
 正式评测使用指定配置。上面的自定义配置用于本地接入验证。
 
 自定义策略在 `interact()` 中用 [api.read](/zh/docs/roborsibench/api-read#apiread) 选择每次读取的完整路径。
+
+## 移动底盘的导航地图
+
+移动场景中，`policy.observation.sensors.navigation: [map]` 申请 `sensor/navigation/map`。还需启用 `navigation.map` 工具，授予底盘和导航头相机 RGB 权限，并确认场景支持建图。`navigation: []` 会同时关闭地图观测和地图工具。先检查握手返回的键，再请求地图。

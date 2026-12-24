@@ -188,3 +188,7 @@ else:
 ```
 
 [启动第三方服务并验证计量](/zh/docs/roborsibench/service-setup)
+
+## 核对 ASPIRE 的调用记录
+
+协调会话受 `playground.coding_timeout_s` 和剩余墙钟时间约束。关闭计量范围前，宿主等待尚在返回的请求流结束。SAM3 与 Contact-GraspNet 每次实际发送都登记一次尝试。重试沿用请求标识并递增尝试序号，新请求使用新标识。比较调用次数时请区分逻辑请求和实际尝试。

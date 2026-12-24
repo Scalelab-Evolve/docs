@@ -8,18 +8,70 @@ description: "查询标定、计算单帧 IK、发送轨迹并核对实际执行
 ```text
 async api.robot.plan_ee(
     targets: dict[str, list[float]],
+    *,
+    seed_joints: dict[str, list[float]] | None = None,
 ) -> Response
 ```
 
 在当前场景同时求解一帧末端目标。需要运行状态及 `qpos`、`arms`、`kinematics` 授权。`targets: dict[str, list[float]]` 非空，每个臂名只给一个八维目标，格式见下表。该调用不移动机器人。
+
+可选的 `seed_joints` 指定 IK 初始关节角，键为 `targets` 中的全部或部分臂名。每个向量按 `view/kinematics` 中 `models[arm]["joint_names"]` 的顺序填写有限数值，不含夹爪。未指定的臂使用当前实测关节角。臂名不匹配、长度错误或非法数值会被拒绝（`INVALID_REQUEST`）。初值影响求解分支，求解器会限制关节范围，不做碰撞检查。
 
 成功返回 `{"joint": {"action_type": "qpos", "values": [...], "mask": [...]}, "ik_failed_arms": []}`。任一臂无解时抛出 `ToolError`，`code` 为 `PLAN_FAILED`，从 `exc.reply["ik_failed_arms"]` 读取失败臂。
 
 ```python
 arms = (await api.read("view/arms")).result
 left = arms["robot"]["left"]
-solution = (await api.robot.plan_ee({"left": [*left["pose"], left["gripper"]]})).result
+targets = {"left": [*left["pose"], left["gripper"]]}
+solution = (await api.robot.plan_ee(targets)).result
+names = (await api.read("view/description")).result["joint_names"]
+arm_names = (await api.read("view/kinematics")).result["models"]["left"]["joint_names"]
+seed = [solution["joint"]["values"][names.index(name)] for name in arm_names]
+solution = (await api.robot.plan_ee(targets, seed_joints={"left": seed})).result
 receipt = (await api.action(groups={"joint": solution["joint"]})).result
+```
+
+## api.robot.plan_motion
+
+```text
+async api.robot.plan_motion(
+    *,
+    targets: dict[str, list[float]] | None = None,
+    target_joints: dict[str, list[float]] | None = None,
+    start_joints: dict[str, list[float]] | None = None,
+) -> Response
+```
+
+在运行中的场景规划机械臂轨迹。需要 `qpos`、`arms` 和 `kinematics` 授权。平台按本体配置选择规划器。规划不执行动作，不扣动作步数，耗时计入墙钟预算。首次规划可能需要初始化求解器和构建静态碰撞几何，应预留启动时间。
+
+| 参数 | 约束 |
+| --- | --- |
+| `targets` | 与 `target_joints` 二选一。按臂名传环境坐标系下的 EE link 目标 `[x,y,z,qw,qx,qy,qz,opening]`，位置单位为米。夹爪开度从当前值过渡到目标值（0–1）。 |
+| `target_joints` | 每个目标臂一组关节位置，按 `view/kinematics` 的 `models[arm]["joint_names"]` 排列，旋转关节用弧度，移动关节用米。不包含夹爪，执行时不控制夹爪。 |
+| `start_joints` | 可选。格式同 `target_joints`，仅能指定目标臂。省略的臂从当前实测位置开始。这是实际规划起点，执行前应确认机器人已到达该位置。 |
+
+成功时 `response.result` 包含可直接传给 `api.action` 的 `groups`、轨迹帧数 `steps: int` 和控制周期 `control_dt_s: float`。其中 `groups["joint"]` 的 `action_type` 为 `qpos`，`values` 和布尔 `mask` 形状均为 `[steps, joint_count]`。未请求的关节不参与控制。多臂独立规划，较短的轨迹在末端保持。任一臂失败，整次请求都不返回可执行轨迹。
+
+规划器使用当前环境的静态碰撞几何和本体配置。移动物体、可动门、持物、两条独立轨迹之间的互碰均不在避障保证范围内。底盘移动、重置或场景变化后应重新规划。
+
+同时传入两类目标或两者均省略，SDK 抛出 `ValueError`。服务端通过 `ToolError` 返回 `INVALID_REQUEST`（目标或关节参数无效）、`TOOL_UNAVAILABLE`（权限不足）、`PLAN_FAILED`（无可用路径）或 `BACKEND_ERROR`（宿主规划服务异常）。检查剩余步数后再执行轨迹。
+
+```python
+left = (await api.read("view/arms")).result["robot"]["left"]
+pose = [*left["pose"], left["gripper"]]
+pose[2] += 0.02
+plan = (await api.robot.plan_motion(targets={"left": pose})).result
+budget = (await api.read("exam/step_budget")).result
+if plan["steps"] <= budget["remaining"]:
+    receipt = await api.action(groups=plan["groups"])
+```
+
+```python
+async def plan_left(api, start: list[float], goal: list[float]):
+    response = await api.robot.plan_motion(
+        start_joints={"left": start}, target_joints={"left": goal},
+    )
+    return response.result
 ```
 
 ## api.action
@@ -42,7 +94,7 @@ async api.action(
 | --- | --- |
 | `qpos` | 按关节顺序的数值列表，等价于 `joint` 组的位置目标。旋转用弧度，直线用米 |
 | `valid_mask` | 与 `qpos` 同形的布尔列表。`False` 跳过该分量，省略则全部选中。不能与 `groups` 同传 |
-| `groups` | 非空 `dict[str, dict]`。每组必填 `values`，可选 `action_type: str`（默认取首个发布类型）与同形 `mask`。每条流仅控制一台机器人 |
+| `groups` | 非空 `dict[str, dict]`。每组必填 `values`，可选 `action_type: str`（默认取首个发布类型）与同形 `mask`。可同时控制多个本体 |
 | `steps` | 正整数。单帧默认 1，可重复。多帧时默认等于最长组的帧数，显式传入必须相等 |
 | `decision_basis` | 仅含 `ref: str` 和 `source` 的字典。引用须来自当前尝试，来源为 `"explicit"` 或 `"last_delivered"`。省略则不关联决策帧 |
 | `capture_ref` | `bool`，默认 `True`。保存终帧的授权观测，供后续 `read` 读取。设为 `False` 可跳过普通动作的采集与存储，预算耗尽时仍保存复核帧。 |
@@ -52,7 +104,7 @@ async api.action(
 | 控制组 | 每帧格式 |
 | --- | --- |
 | `joint` | `qpos` 或已发布的 `qvel`，宽度由 `action_types` 决定。辅助机器人使用实际发布名，例如 `cap_arm/joint` |
-| `<arm>_ee` | `pose` 为环境系 `[x,y,z,qw,qx,qy,qz,opening]`，位置用米，四元数非零，开度在 0 到 1。省略不动的臂。禁止掩码和同帧 `joint`，允许双臂同步 |
+| `<arm>_ee` | `pose` 为环境系 `[x,y,z,qw,qx,qy,qz,opening]`，位置用米，四元数非零，开度在 0 到 1。省略不动的臂。禁止掩码和同一本体的同帧 `joint`，允许双臂同步 |
 | 移动底盘 `chassis` | `twist` 为车体系 `[vx,wz]`，单位 m/s、rad/s，前进和逆时针为正。速度分量至少一个为零，掩码须整组选取。任一帧同时平移和转向会在入队前拒绝整条请求 |
 | 仅发布 `chassis/pose` 的本体 | `[x,y,z,qx,qy,qz,qw]`，单位平面旋转，掩码整组选取。移动底盘要求 `twist` |
 
@@ -65,6 +117,25 @@ response = await api.action(
 )
 receipt = response.result
 end_qpos = (await api.read(q, ref=receipt["observation_ref"])).result
+```
+
+Lab A3 里，主夹爪和辅助本体的拇指可以同步运动。先从 `view/description` 的 `action_types` 确认两组都支持 `qpos`，再按各自的关节顺序构造掩码。以下请求只扣一步，其余关节保持原目标。主本体使用 `joint`，辅助本体使用发布的 `<本体名>/joint`。
+
+```python
+desc = (await api.read("view/description")).result
+
+def one_joint(names, name, target):
+    index = names.index(name)
+    values = [0.0] * len(names)
+    values[index] = target
+    return {"action_type": "qpos", "values": values,
+            "mask": [i == index for i in range(len(names))]}
+
+thumb_names = desc["other_robots"]["pipette_arm"]["joint_names"]
+response = await api.action(groups={
+    "joint": one_joint(desc["joint_names"], "tn__2f85right_driver_joint_ag0", 0.24),
+    "pipette_arm/joint": one_joint(thumb_names, "rh_thj3", 0.35),
+})
 ```
 
 ### 动作回执
