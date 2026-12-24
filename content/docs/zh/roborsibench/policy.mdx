@@ -45,5 +45,3 @@ flowchart TD
 - 直接使用 `SimplePolicy` 可跑通 Codex 示例。它复用一个模型会话，逐轮读取观测，解析模型输出并调用动作接口。模型请求可能产生费用。
 
 `interact()` 返回后运行器关闭连接。策略应在返回前完成[本阶段的提交](/zh/docs/roborsibench/submission)。服务断开会中断请求，由运行器报告错误。
-
-使用 [ASPIRE](/zh/docs/roborsibench/aspire) 时，请先检出固定版本，再配置 SAM3 和 Contact-GraspNet 的共享端口。

@@ -1,0 +1,160 @@
+---
+title: "ASPIRE"
+description: "Run ASPIRE, trace changes to the BEHAVIOR-1K workflow and verify observations, motion and skill transfer."
+---
+
+ASPIRE is an optional policy distributed with RoboRSIBench. Its worker builds a program in blocks, executes them and uses observations and errors to revise the program. During Playground a coordinator reviews the evidence and records reusable skills. Each Exam seed receives an independent copy of its assigned frozen version.
+
+<Callout type="warn">
+Running the policy uses Codex and may incur charges. Open sessions through the host with `api.model.open` and continue them with `api.model.coding` so the benchmark can count tokens. Use `plan` to inspect the schedule without a model.
+</Callout>
+
+## Verify the revision and entry point
+
+Complete [installation and preflight](/en/docs/roborsibench/install), then start at the RoboEvolve root. Initialize the pinned ASPIRE checkout. The service bootstrap handles provider dependencies separately.
+
+```bash
+bench=plugin/RoboRSIBench
+git submodule update --init -- "$bench"
+git -C "$bench" submodule update --init -- policy/aspire/upstream
+git -C "$bench/policy/aspire/upstream" rev-parse HEAD
+python -m pip install -e "./$bench[aspire]"
+roborsibench plan --protocol direct --scene supermarket --target A1
+```
+
+Check that the revision matches [fa00f0e](https://github.com/NVlabs/ASPIRE/tree/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7). The entry point `policy/aspire/policy.py` exports `Policy(BasePolicy)`. Pass its directory to `--policy`. Keep `upstream`, `aspire_runtime`, `prompts` and `ports.json` together. Store service environments, weights and run directories outside the policy.
+
+## Start the providers manually
+
+Both clients and services read `policy/aspire/ports.json`. The defaults are `8114` for `sam3` and `8115` for `contact_graspnet`. Choose two different available ports before starting the services and creating the evaluation snapshot. The operator owns both processes.
+
+Run `bootstrap.sh` in a Python 3.12 GPU environment. By default it reuses CUDA, PyTorch, TorchVision, Open3D, NumPy, SciPy, OpenCV and FastAPI from that environment. It prepares a separate checkout and dependencies under `.cache/aspire`. If you set `ASPIRE_HOME`, use the same absolute path in all terminals. To use the upstream locked environments, run `bootstrap.sh --frozen` and export `ASPIRE_FROZEN=1` in both service terminals.
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/bootstrap.sh
+```
+
+Replace the checkpoint path with your authorized local SAM3 weights. Run each server in its own foreground terminal. Run the check in a third terminal. It performs real GPU inference for segmentation and grasp detection. Verify that it returns masks and grasp candidates. Leave both servers running.
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/start.sh sam3 --gpu 0 --checkpoint /path/to/sam3.pt
+```
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/start.sh contact_graspnet --gpu 0
+```
+
+```bash
+python plugin/RoboRSIBench/policy/aspire/services/check.py --source "${ASPIRE_HOME:-.cache/aspire}/source"
+```
+
+## Run a single task and inspect transfer
+
+Prepare the [recorder](/en/docs/roborsibench/runs) and host gateway. Choose a new output directory. The commands below run Direct on supermarket A1, then preview Transfer for B1. Confirm that A1 and A2 precede the B1 exam. Use a fresh output directory when launching that protocol.
+
+```bash
+roborsibench run --protocol direct --scene supermarket --target A1 \
+  --policy plugin/RoboRSIBench/policy/aspire \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/aspire-a1"
+roborsibench inspect "$PWD/runs/aspire-a1/direct/supermarket"
+roborsibench plan --protocol transfer --scene supermarket --target B1
+```
+
+## From the upstream workflow to an evaluation node
+
+This integration follows the [BEHAVIOR-1K block-by-block workflow](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/SKILL.md) in NVlabs/ASPIRE. The upstream [main agent](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/main-agent-prompt.md) assigns seeds and curates skills. A [worker](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/subagent-prompt.md) builds a program one block at a time using evidence from execution. Upstream uses seeds 26–35 for learning and 1–25 for evaluation. RoboRSIBench keeps the debugging loop and frozen skills while taking task dependencies, seeds and budgets from the active evaluation plan.
+
+<Diagram lang="en" title="Program execution and skill review" chart={`
+flowchart TD
+    P["Policy.interact() reads the current node"] --> Q{"Phase"}
+    Q -->|Playground| C["Open one coordinator session"]
+    C --> W["Open a worker for this assignment"]
+    W --> R["Run the full program and inspect observations and receipts"]
+    R -->|Continue| T["Reset the same seed for replay"]
+    T --> R
+    R -->|Declare| D["Policy calls done or give_up"]
+    D --> M["Coordinator reviews evidence and Policy saves skills"]
+    M -->|Next assignment| W
+    M -->|Submit| F["submit seals skills and calls finish"]
+    Q -->|Exam| E["New worker, frozen skills, empty program"]
+    E --> A["Run only the new block in the live scene"]
+    A -->|Inspect and continue| A
+    A -->|Declare| X["Policy calls done or give_up and exits"]
+`} />
+
+The diagram shows the normal declaration path. `Policy(BasePolicy)` schedules the work. The host gateway opens read-only Codex sessions for the worker and coordinator. Playground reuses the coordinator across assignments. The worker sends one JSON edit. The adapter validates and runs the code, then returns observations, output, errors and the remaining budget. **The JSON exchange is specific to this integration.** The upstream worker edits files and runs the [CLI](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/cli.py).
+
+Suppose block one locates an object and block two moves the arm. After an edit to block two in Playground, the adapter calls `api.reset(seed_mode="same")` and runs both blocks again. Replayed actions consume control steps. In Exam, the scene and variables from block one persist. The worker can only append block two. Each new instance starts with an empty program. Upstream replays the full program from reset in both stages. Incremental execution in Exam respects the single live run allowed by RoboRSIBench.
+
+| Phase | Worker actions | At the budget boundary |
+| --- | --- | --- |
+| Playground | `append`, `revise`, `repeat`, `done`, `give_up` | A reset leaves the spent budget intact. Use the remaining time to review evidence and submit once through `submit()` |
+| Exam | `append`, `done`, `give_up` | Stop sending actions. Declare a result if the host still allows it. Exam runs without a coordinator, resets, skill writes or `finish()` |
+
+The default limit per assignment is 15 program executions in Playground and 12 in Exam. Override it with `policy.params.max_attempts`. The default `policy.params.max_seeds` allows up to six Playground assignments and random selection may repeat a seed. `policy.params.summary_seconds` reserves 90 seconds by default for review, less for short runs. Each `api.model.coding` call in either role is limited to 1,800 seconds or the remaining available time, whichever is shorter. `policy.params.program_seconds` limits a program execution to 600 seconds by default. Python line checks cannot interrupt an outstanding host request. Control steps, attempts and elapsed time are separate limits.
+
+## Adaptation record and source references
+
+Local paths below start at `policy/aspire/`. The `upstream/` submodule holds the original code. The integration lives alongside it. `aspire_runtime/__init__.py` loads `cap_harness` from `upstream/src` and checks its origin. The links point to the exact upstream revision used here.
+
+| Upstream reference | What RoboRSIBench changes and why | Local implementation |
+| --- | --- | --- |
+| [Coordinator and skill review](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/main-agent-prompt.md) | Policy dispatches workers serially, settles seeds and selects the attempt to submit. The coordinator reviews evidence. The host selects inherited experience according to the protocol | `policy.py`, `aspire_runtime/memory.py` |
+| [Worker instructions](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/subagent-prompt.md) | Keep block-level diagnosis and substitute workspace documents for the fixed R1 Pro, task and environment descriptions. Each turn includes current signatures, a resource index, the program and feedback | `prompts/main-agent-prompt.md`, `prompts/subagent-prompt.md`, `aspire_runtime/worker.py` |
+| [Restricted executor](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/runtime.py) | Validate one edit at a time. Replay the program in Playground and preserve the live namespace in Exam. Resolve NumPy printing and reduction imports before entering the restricted runtime | `aspire_runtime/program.py` |
+| [Public API](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/api.py) and [data contracts](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/contracts.py) | Preserve public signatures and result types. Bridge synchronous tools to the current async `api` and construct observations using granted joint and camera data | `aspire_runtime/bridge.py`, `aspire_runtime/scene.py`, `aspire_runtime/embodiment.py` |
+| [BEHAVIOR controller](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/behavior/adapter.py) | Resolve robot aliases to actual control groups. Delegate IK, motion planning and execution to the host. Navigate using the public grid and base feedback | `aspire_runtime/motion.py`, `aspire_runtime/navigation.py` |
+| [SAM3](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/providers/sam3/client.py) and [Contact-GraspNet](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/providers/graspnet/client.py) | Reuse the upstream clients and inference services. The operator starts the services. The bridge meters each external inference attempt | `services/`, `ports.json`, `aspire_runtime/bridge.py` |
+
+### What the worker can read
+
+Inside the sandbox, `@<workspace>/prompts/embodiments.md` resolves to `/workspace/prompts/embodiments.md`. The host assembles `protocol.md`, `instruction.md`, `environments.md`, `embodiments.md` and `sensors.md` from the plugin’s `config/prompts/`. The adapter reads them again after a reset. Role instructions load from `/code/prompts/`. Compare them with the originals under `/code/upstream/.claude/skills/iterative-debugging/behavior/`.
+
+The task exposes entities through `policy_available_entity`. The `policy.observation.sensors` section of `config/base.yml` requests channels. Inspect `api.policy_available_keys` for the actual grant.
+
+- **Cameras** — The defaults request `rgb`, `depth` and `calibration`. `get_observation()` combines color, depth in metres, intrinsics and optical poses from the same frame in `obs.cameras`. A worker can see RGB images alone. If no calibrated RGB-D camera is available, `get_observation()` raises `No calibrated RGB-D camera`.
+- **Scanner** — A task reading must be granted and named explicitly in the task text, `instruction.md`, `sensors.md` or `environments.md`. The example below runs inside the supermarket A5 worker. Reading the same object returns the same frame. A plain observation may lack `read`. A sensor observation raises `KeyError` for a path outside its snapshot.
+- **Map** — A mobile robot needs a grant for `sensor/navigation/map`, the `navigation.map` tool and a profile that allows navigation. The worker sees a map image. `obs.read("sensor/navigation/map")` returns the grid and `odom_from_env`. Convert a free cell centre from environment coordinates to the initial base frame `odom`. Check the waypoint with `behavior.base_pose_is_free` before calling `behavior.navigate_to_pose`.
+
+```python
+# Supermarket A5
+obs = get_observation()
+barcode = obs.read("sensor/scanner/result")
+print(barcode)
+```
+
+### How the worker controls the robot
+
+`behavior.get_controller_metadata()` identifies the actual embodiment, arms and cameras. Use upstream primitives for normal main-arm control. `solve_ik` maps to `api.robot.plan_ee` and `plan_motion` to `api.robot.plan_motion`. The host selects the planner and uses static geometry for motion planning. `target_point_cloud` does not enter the collision scene. Check the plan's `ok` field before calling `execute_trajectory`. Both trajectories and base velocities go through `api.action`. After partial execution, inspect the receipt and live state before continuing.
+
+The adapter adds two tools. `robot.get_state()` reports granted robots, joints and action groups. `robot.move_joints(targets, *, steps=1)` takes targets keyed by robot and joint for a secondary robot, independently controlled fingers or synchronized robots. The adapter builds position vectors and masks and sends one `api.action(groups=..., steps=...)` request. These direct joint targets bypass trajectory collision planning.
+
+## Audit a run
+
+- **Inputs and permissions**. After handshake, inspect `api.policy_available_keys`. The five task documents live in `prompts/` and reference images in `resources/`. The read-only `/code/prompts/` contains coordinator and worker instructions. Use the current grant to discover robots and sensors.
+- **Planning and execution**. The adapter requests `api.robot.plan_ee` and `api.robot.plan_motion` from the host. Planning considers static geometry. The adapter sends trajectories and base commands via `api.action`. Check the receipt and the next observation.
+- **Experience and submission**. Inspect the sources and dependencies in `plan.json`. Verify the skills submitted during Playground and check which ones the downstream program actually used. Exam success requires an autonomous `done` declaration and a passing final Check.
+- **Metering**. Inspect `model-usage.json` under the scene output directory. Host calls appear in `by_source.gateway`. External attempts reported through `api.model.request` appear in `by_source.policy`. Avoid counting gateway calls twice. See [the metering API](/en/docs/roborsibench/api-model).
+
+If a provider fails, check the port, weights and dependencies. After changing ports, restart both services and create a new evaluation snapshot. Press Ctrl+C in each server terminal when finished.
+
+### Verify inherited skills and review changes
+
+For Direct supermarket A1, `exam-A1-1` should reference `playground-A1-0` in the plan. Match the attempt number and program digest in the `program` event to execution feedback and settlement in `verification`. A snippet proposed by the coordinator must come from a program that ran without error and have at least one executed line. A Note can carry evidence without code. A line hit does not verify every branch.
+
+Under the host-assigned directory in workspace `skills/`, `behavior/skill-library/` holds five topics covering search, navigation, mobile grasping, time budgets and simulator operations. `submit()` writes `behavior/frozen-manifest.sha256` alongside the library. Exam checks existing manifests and detects changes on each read. To verify actual reuse, compare downstream code, tool calls and observed results.
+
+**Integration record, 2026-12-24** — Adapter baseline `fb72245` with upstream `fa00f0e`. Run these read-only commands at the plugin root. The first two commands should print the same revision. Review both role prompt diffs and the adapter history. For each upgrade, record both revisions, affected interfaces, prompt changes and checks repeated.
+
+```bash
+git rev-parse HEAD:policy/aspire/upstream
+git -C policy/aspire/upstream rev-parse HEAD
+(
+cd policy/aspire
+for role in main-agent-prompt.md subagent-prompt.md; do
+  git diff --no-index -- "upstream/.claude/skills/iterative-debugging/behavior/$role" "prompts/$role" || test "$?" -eq 1
+done
+git log -5 --oneline -- policy.py aspire_runtime prompts services upstream
+)
+```

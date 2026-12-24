@@ -1,0 +1,160 @@
+---
+title: "ASPIRE"
+description: "启动 ASPIRE，对照 BEHAVIOR-1K 查看角色、观测、规划与技能继承的改动，核验运行证据。"
+---
+
+ASPIRE 是随 RoboRSIBench 提供的可选策略。Worker 在一个种子上逐块编写程序，每次执行后根据观测和错误决定下一步。在 Playground 阶段，协调会话审阅执行证据，整理可复用的技能。Exam 从指定的冻结版本开始，每个种子独立执行。
+
+<Callout type="warn">
+运行策略会使用 Codex，可能产生费用。必须由宿主端通过 `api.model.open` 和 `api.model.coding` 发起会话，确保 token 进入评测账单。只看调度时使用 `plan`。
+</Callout>
+
+## 检查版本与入口
+
+完成[安装与预检](/zh/docs/roborsibench/install)后，从 RoboEvolve 根目录运行。仅初始化适配器引用的 ASPIRE 子模块。服务依赖由后面的脚本单独准备。
+
+```bash
+bench=plugin/RoboRSIBench
+git submodule update --init -- "$bench"
+git -C "$bench" submodule update --init -- policy/aspire/upstream
+git -C "$bench/policy/aspire/upstream" rev-parse HEAD
+python -m pip install -e "./$bench[aspire]"
+roborsibench plan --protocol direct --scene supermarket --target A1
+```
+
+核对输出中的上游提交为 [fa00f0e](https://github.com/NVlabs/ASPIRE/tree/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7)。`policy/aspire/policy.py` 导出 `Policy(BasePolicy)`。将目录传给 `--policy`，保留 `upstream`、`aspire_runtime`、`prompts` 和 `ports.json`。工作区、模型权重和服务环境均放在策略目录之外。
+
+## 手动启动推理服务
+
+服务和客户端读取同一份 `policy/aspire/ports.json`。默认 `sam3` 使用 8114，`contact_graspnet` 使用 8115。若端口被占用，在启动服务和创建评测快照前同时确认两个值可用且互不相同。评测服务端不会启动这些进程。
+
+在已安装 GPU 依赖的 Python 3.12 环境中运行 `bootstrap.sh`。默认复用当前环境中的 CUDA、PyTorch、TorchVision、Open3D、NumPy、SciPy、OpenCV 和 FastAPI。脚本在 `.cache/aspire` 准备服务副本及依赖。若指定 `ASPIRE_HOME`，所有终端需使用同一个绝对路径。独立安装上游锁定环境时使用 `bootstrap.sh --frozen`，并在每个服务终端设置 `ASPIRE_FROZEN=1`。
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/bootstrap.sh
+```
+
+替换下方的权重路径，使用已获访问权限的 SAM3 权重。分别在两个前台终端执行启动命令。第三个终端执行检查命令。检查将请求真实分割与抓取推理，需要 GPU。验证返回的掩码和抓取候选，然后保持服务运行。
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/start.sh sam3 --gpu 0 --checkpoint /path/to/sam3.pt
+```
+
+```bash
+bash plugin/RoboRSIBench/policy/aspire/services/start.sh contact_graspnet --gpu 0
+```
+
+```bash
+python plugin/RoboRSIBench/policy/aspire/services/check.py --source "${ASPIRE_HOME:-.cache/aspire}/source"
+```
+
+## 从单题到迁移
+
+准备好[录制环境](/zh/docs/roborsibench/runs)和宿主模型后，选择新的输出路径。以下命令对超市 A1 进行独立练习和盲考。切换到 Transfer B1 前先查看计划，确认依赖 A1 和 A2。使用新目录重新启动对应的协议。
+
+```bash
+roborsibench run --protocol direct --scene supermarket --target A1 \
+  --policy plugin/RoboRSIBench/policy/aspire \
+  --runtime-launcher "$PWD/script/launch/roboevolve-python.sh" \
+  --output "$PWD/runs/aspire-a1"
+roborsibench inspect "$PWD/runs/aspire-a1/direct/supermarket"
+roborsibench plan --protocol transfer --scene supermarket --target B1
+```
+
+## 从上游流程到评测节点
+
+本适配以 NVlabs/ASPIRE 的 [BEHAVIOR-1K 分块调试流程](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/SKILL.md) 为基准。上游的[主会话](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/main-agent-prompt.md)按种子分派任务并整理技能，[Worker](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/subagent-prompt.md)根据执行证据逐块写程序。上游用种子 26–35 学习、1–25 评测。RoboRSIBench 保留分块调试和技能冻结，任务依赖、种子与预算取自本次评测计划。
+
+<Diagram lang="zh" title="谁执行程序，谁整理经验" chart={`
+flowchart TD
+    P["Policy.interact() 读取当前节点"] --> Q{"评测阶段"}
+    Q -->|Playground| C["建立一个 Coordinator 会话"]
+    C --> W["为当前种子建立 Worker"]
+    W --> R["执行完整程序，检查观测与回执"]
+    R -->|继续调试| T["重置到同一种子"]
+    T --> R
+    R -->|声明结束| D["Policy 调用 done 或 give_up"]
+    D --> M["Coordinator 审阅证据，Policy 写入技能"]
+    M -->|继续练习| W
+    M -->|交卷| F["submit 封存技能并调用 finish"]
+    Q -->|Exam| E["新 Worker，冻结技能库，空程序"]
+    E --> A["在当前场景只执行新增块"]
+    A -->|继续观察和决策| A
+    A -->|声明结束| X["Policy 调用 done 或 give_up，结束实例"]
+`} />
+
+图中展示正常声明路径。`Policy(BasePolicy)` 负责调度，Worker 和 Coordinator 都是由宿主网关打开的只读 Codex 会话。Playground 的 Coordinator 在各次分配之间复用。Worker 提交一条 JSON 编辑指令，适配器校验并执行代码，再把观测、输出、错误和剩余预算交还 Worker。**JSON 是本适配的传输格式**，上游 Worker 通过文件和 [CLI](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/cli.py) 操作程序。
+
+例如，第一块定位物体，第二块移动机械臂。练习中修改第二块后，适配器调用 `api.reset(seed_mode="same")`，重新执行第一块和第二块，重放动作继续消耗控制步。盲考中第一块已经改变的现场和变量会保留，Worker 只能追加第二块。每个新实例从空程序开始。上游在两个阶段都从重置后的现场运行完整程序。盲考的增量执行是为了遵守 RoboRSIBench 单次运行的限制。
+
+| 阶段 | Worker 可以返回的操作 | 达到预算边界时 |
+| --- | --- | --- |
+| Playground | `append`、`revise`、`repeat`、`done`、`give_up` | 重置不会恢复预算。可用时间内整理已执行的证据，统一调用 `submit()` |
+| Exam | `append`、`done`、`give_up` | 停止发动作。若宿主仍允许声明，在剩余时间内声明结果。没有 Coordinator、重置、技能写入或 `finish()` |
+
+默认每次分配的程序执行上限为练习 15 次、盲考 12 次。`policy.params.max_attempts` 可覆盖它，`policy.params.max_seeds` 默认最多分配 6 次练习，随机分配可能重复种子。`policy.params.summary_seconds` 默认预留 90 秒供整理，短时任务会缩减预留。两种会话单次 `api.model.coding` 都受 1,800 秒和剩余可用时间约束。`policy.params.program_seconds` 默认限制一次程序执行为 600 秒，Python 行间检查无法抢占正在等待的宿主请求。控制步、尝试次数和墙钟时间分别计量。
+
+## 适配记录与源码对照
+
+以下路径相对于 `policy/aspire/`。上游代码保存在 `upstream/` 子模块，平台改动放在同级文件中。`aspire_runtime/__init__.py` 从 `upstream/src` 加载 `cap_harness` 并校验来源。表中链接固定到本次接入的上游提交。
+
+| 上游依据 | RoboRSIBench 的改动与原因 | 本地实现 |
+| --- | --- | --- |
+| [主会话与技能整理](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/main-agent-prompt.md) | 由 Policy 串行分派 Worker、结算种子并选择提交记录。Coordinator 只审阅经验，宿主按协议决定继承来源 | `policy.py`、`aspire_runtime/memory.py` |
+| [Worker 指令](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/.claude/skills/iterative-debugging/behavior/subagent-prompt.md) | 保留逐块诊断，用工作区文档替换固定的 R1 Pro 本体、任务和环境说明。每轮提供当前函数签名、资源索引、程序与反馈 | `prompts/main-agent-prompt.md`、`prompts/subagent-prompt.md`、`aspire_runtime/worker.py` |
+| [受限程序执行器](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/runtime.py) | 校验单块编辑，练习重放完整程序，盲考保留当前命名空间。预加载 NumPy 打印和归约用到的延迟导入，生成程序仍受上游限制 | `aspire_runtime/program.py` |
+| [工具入口](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/api.py)与[数据契约](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/contracts.py) | 保留公共函数签名和结果类型。将同步工具接到当前异步 `api`，按授权构造观测、关节和相机数据 | `aspire_runtime/bridge.py`、`aspire_runtime/scene.py`、`aspire_runtime/embodiment.py` |
+| [BEHAVIOR 控制器](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/behavior/adapter.py) | 将本体别名解析为实际控制组。宿主负责 IK、轨迹和执行，导航使用公开栅格与底盘反馈 | `aspire_runtime/motion.py`、`aspire_runtime/navigation.py` |
+| [SAM3](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/providers/sam3/client.py) 和 [Contact-GraspNet](https://github.com/NVlabs/ASPIRE/blob/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/src/cap_harness/providers/graspnet/client.py) | 复用上游客户端和推理服务。操作者启动服务，桥接层为每次外部推理尝试登记用量 | `services/`、`ports.json`、`aspire_runtime/bridge.py` |
+
+### Worker 可以读到什么
+
+沙盒内的 `@<workspace>/prompts/embodiments.md` 对应 `/workspace/prompts/embodiments.md`。宿主使用插件的 `config/prompts/` 拼接 `protocol.md`、`instruction.md`、`environments.md`、`embodiments.md`、`sensors.md`，适配器在重置后重新读取。角色指令从 `/code/prompts/` 加载。对照原文时查看 `/code/upstream/.claude/skills/iterative-debugging/behavior/`。
+
+任务用 `policy_available_entity` 开放实体，插件通过 `config/base.yml` 的 `policy.observation.sensors` 请求通道。最终可读范围以 `api.policy_available_keys` 为准。
+
+- **相机**　默认请求 `rgb`、`depth` 和 `calibration`。`get_observation()` 将同帧彩色图、米制深度、内参与光学位姿组合到 `obs.cameras`。仅有 RGB 时 Worker 仍能看图，若没有任何标定完整的 RGB-D 相机，`get_observation()` 会报 `No calibrated RGB-D camera`。
+- **扫码枪**　只有题面或 `instruction.md`、`sensors.md`、`environments.md` 明写且已授权的特殊路径才会加入观测。例如超市 A5 在 Worker 程序中读取下方路径。再次读取同一对象得到同帧值。普通观测可能没有 `read` 方法，带特殊读数的观测查询未收录路径会抛出 `KeyError`。
+- **地图**　移动本体获得 `sensor/navigation/map` 授权、启用 `navigation.map` 工具且本体配置允许导航时，Worker 会收到地图图片。`obs.read("sensor/navigation/map")` 返回栅格和 `odom_from_env`，程序将空闲格中心从环境系变换到初始底盘系 `odom`，再用 `behavior.base_pose_is_free` 检查目标并调用 `behavior.navigate_to_pose`。
+
+```python
+# Supermarket A5
+obs = get_observation()
+barcode = obs.read("sensor/scanner/result")
+print(barcode)
+```
+
+### Worker 如何控制本体
+
+`behavior.get_controller_metadata()` 给出实际本体、可用手臂和相机。普通主臂使用上游原语。`solve_ik` 对应 `api.robot.plan_ee`，`plan_motion` 对应 `api.robot.plan_motion`。平台选择规划器，运动规划使用静态场景，`target_point_cloud` 不会加入碰撞世界。检查规划结果的 `ok` 后再调用 `execute_trajectory`。轨迹和底盘速度都经 `api.action` 下发，动作部分执行时先核对回执和现场。
+
+适配器增加两个工具。`robot.get_state()` 返回已授权的本体、关节和动作组。`robot.move_joints(targets, *, steps=1)` 接受按本体名、关节名组织的目标，供副本体、独立多指关节或多本体同步控制使用。适配器生成位置向量和掩码，通过一次 `api.action(groups=..., steps=...)` 执行。该路径直接发送关节目标，未经轨迹避障。
+
+## 核对一次运行
+
+- **输入与权限**　入口完成握手后读取 `api.policy_available_keys`。五份任务文档位于 `prompts/`，任务说明图位于 `resources/`。`/code/prompts/` 存放协调与执行会话的只读角色指令。不同场景的本体和传感器以本次授权为准。
+- **规划与执行**　适配器通过 `api.robot.plan_ee` 和 `api.robot.plan_motion` 请求规划。规划只检查静态环境。适配器通过 `api.action` 另行下发轨迹和底盘指令，随后核对动作回执和最新观测。
+- **经验与交卷**　检查 `plan.json` 中的来源和依赖、练习提交的技能目录及下游实际读取记录。仅有文件继承不能证明策略使用了技能。判定盲考成功需要自主声明 `done` 并满足最终 Check。
+- **计量**　检查场景输出目录下的 `model-usage.json`。宿主调用进入 `by_source.gateway`。外部推理通过 `api.model.request` 记录各次尝试，进入 `by_source.policy`。不要对网关调用重复申报。详见[计量接口](/zh/docs/roborsibench/api-model)。
+
+服务故障时先检查端口、权重和依赖。修改端口后重启服务并新建评测，以刷新只读快照。完成评测后，在两个服务终端分别按 Ctrl+C 退出。
+
+### 复核技能和改动
+
+以 Direct 超市 A1 为例，计划中的 `exam-A1-1` 应引用 `playground-A1-0`。在练习事件中用 `program` 找到程序摘要和尝试编号，用 `verification` 对照执行反馈和结算。Coordinator 提交的片段必须来自正常执行的程序，并且至少一行命中执行记录。没有代码的经验可以记为 Note。命中一行无法证明所有分支都已经验证。
+
+技能位于工作区 `skills/` 下宿主指定目录中的 `behavior/skill-library/`，分为搜索、导航、移动抓取、时间预算和仿真操作五类。`submit()` 写入同级 `behavior/frozen-manifest.sha256`。盲考校验已有清单，在每次读取时检查内容是否变化。要确认经验被使用，应对照下游代码、调用记录和现场结果。
+
+**2026-12-24 接入记录**　适配器基线 `fb72245`，上游 `fa00f0e`。在插件根目录执行下列只读命令。前两行的提交号应一致。随后核对两份角色指令的差异和适配器提交历史。升级时记录新旧提交号、受影响接口、提示词差异和复测范围。
+
+```bash
+git rev-parse HEAD:policy/aspire/upstream
+git -C policy/aspire/upstream rev-parse HEAD
+(
+cd policy/aspire
+for role in main-agent-prompt.md subagent-prompt.md; do
+  git diff --no-index -- "upstream/.claude/skills/iterative-debugging/behavior/$role" "prompts/$role" || test "$?" -eq 1
+done
+git log -5 --oneline -- policy.py aspire_runtime prompts services upstream
+)
+```

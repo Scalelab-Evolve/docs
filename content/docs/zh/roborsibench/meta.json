@@ -24,6 +24,8 @@
     "api-model",
     "api-runtime",
     "api-policy",
+    "---Policy Library---",
+    "...policy-library",
     "---正式评测---",
     "runs",
     "troubleshooting"

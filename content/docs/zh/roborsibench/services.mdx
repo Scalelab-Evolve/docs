@@ -42,5 +42,3 @@ sequenceDiagram
 同一轮评测应保持 `ports.json` 不变。变更端口后，重启服务并从新输出目录启动评测。恢复旧评测时，服务仍需监听旧快照中的端口。
 
 下一步先运行 [SAM 双终端示例](/zh/docs/roborsibench/service-setup) 或直接[检查运行时访问键](/zh/docs/roborsibench/observations)。每次外部推理请求用 [api.model.request](/zh/docs/roborsibench/api-model#apimodelrequest) 记录。
-
-使用 [ASPIRE](/zh/docs/roborsibench/aspire) 时，请先检出固定版本，再配置 SAM3 和 Contact-GraspNet 的共享端口。

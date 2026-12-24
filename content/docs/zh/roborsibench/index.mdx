@@ -7,6 +7,8 @@ description: "评测机器人策略如何从练习中积累经验，在独立种
 
 开发版接入指南采用统一 API。请先确认宿主与 SDK 版本一致，再按[接入流程](/zh/docs/roborsibench/policy)运行或查阅 [API Reference](/zh/docs/roborsibench/client)。
 
+要运行已有策略，请查阅 Policy Library 中的 [ASPIRE 接入与适配记录](/zh/docs/roborsibench/policy-library/aspire)。
+
 ## 评测流程
 
 评测分为练习（Playground）和盲考（Exam）。服务端根据协议展开任务图，为每个节点指定策略源码和工作区版本。Zero-shot 跳过练习，Direct 在目标任务上练习，Transfer 从前置任务继承经验。每个盲考种子都从指定版本独立启动。
