@@ -13,6 +13,10 @@ description: "在同一套仿真任务中采集专家示范、评测机器人策
 
 第一次运行只需准备一个背景。完成后，打开 [HDF5 轨迹](/zh/docs/roboevolve/dataset)检查相机图像和关节指令，或[回放示范](/zh/docs/roboevolve/replay)查看开关动作。
 
+## 训练数据与策略权重 [#training-resources]
+
+RoboEvolve 将在 ModelScope 分批发布[训练数据](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data)和[策略权重](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints)。各任务的发布进度见对应仓库。采集专家示范需要[场景资产](/zh/docs/roboevolve/assets)，无需下载训练数据或权重。
+
 ## 接入策略
 
 从 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 接收观测并返回动作，先跑通[单任务评测](/zh/docs/roboevolve/evaluation)，再[批量评测](/zh/docs/roboevolve/eval-batch)并[统计成功率](/zh/docs/roboevolve/reports)。使用 π0.5 做在线训练时，参见 [RLinf 接入](/zh/docs/roboevolve/rlinf)。

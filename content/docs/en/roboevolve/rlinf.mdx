@@ -5,6 +5,8 @@ description: Connect simulation observations and task outcomes to a PPO training
 
 **Set up training separately.** RoboEvolve provides [expert collection](/en/docs/roboevolve/first-task) and [policy evaluation](/en/docs/roboevolve/evaluation). To train π0.5 with RLinf, obtain the training adapter, launcher and weights separately.
 
+We will release checkpoints in batches through the [ModelScope model repository](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints). Match the task, robot and normalization statistics to the checkpoint you use.
+
 ## Start from an SFT checkpoint
 
 Run the task in simulation first, then connect the policy. Start with [Flip a switch](/en/docs/roboevolve/aloha/turn_switch) and record an independent SFT evaluation before training.

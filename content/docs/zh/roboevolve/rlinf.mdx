@@ -5,6 +5,8 @@ description: 了解 PPO 训练如何使用仿真观测、任务判定和策略�
 
 **训练与仿真分别安装。** RoboEvolve 提供[专家采集](/zh/docs/roboevolve/first-task)与[策略评测](/zh/docs/roboevolve/evaluation)入口。使用 RLinf 训练 π0.5 时，需单独准备训练适配器、启动脚本与权重。
 
+策略权重将分批发布到 [ModelScope 模型仓库](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints)。选择检查点时，请核对任务、本体和归一化统计。
+
 ## 从 SFT 权重开始
 
 用同一个任务先跑通仿真，再接入策略。建议从[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)开始，先记录 SFT 策略在独立评测中的成功率。

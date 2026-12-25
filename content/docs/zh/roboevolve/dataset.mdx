@@ -5,6 +5,8 @@ description: "读取单回合的图像、关节与任务指令，按仿真时间
 
 [采集专家轨迹](/zh/docs/roboevolve/collect)默认将每个环境的每个回合写入一个 HDF5 文件。先在 `datasets/frames/metadata.json` 的 `episodes` 中找到文件名和回合结果，`fields` 列出该次采集的数据字段及存储类型。
 
+各任务的示范数据将分批发布到 [ModelScope 训练数据仓库](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data)。下文使用本地采集的轨迹。
+
 ## 读取一条轨迹
 
 在仓库根目录用 `h5py` 打开拨动开关示例的第一条轨迹。

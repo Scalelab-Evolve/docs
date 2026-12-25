@@ -13,6 +13,10 @@ The [Manipulation Suite](/en/docs/roboevolve/tasks) includes ten bimanual ALOHA 
 
 You only need one background for the first run. Inspect the camera images and joint commands in the [HDF5 trajectory](/en/docs/roboevolve/dataset) or [replay the demonstration](/en/docs/roboevolve/replay).
 
+## Training data and policy checkpoints [#training-resources]
+
+We will release [training data](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data) and [policy checkpoints](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints) in batches on ModelScope. Check each repository for task availability. To collect expert demonstrations, install the [scene assets](/en/docs/roboevolve/assets). Training data and checkpoints are optional for collection.
+
 ## Connect a policy
 
 Receive observations and return actions with [XPolicyLab](/en/docs/roboevolve/xpolicylab). Start with [one task](/en/docs/roboevolve/evaluation), then [run a batch](/en/docs/roboevolve/eval-batch) and [calculate success rates](/en/docs/roboevolve/reports). For online training with π0.5, see the [RLinf integration](/en/docs/roboevolve/rlinf).

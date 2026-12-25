@@ -5,6 +5,8 @@ description: "Read images, joints and instructions from an episode and align sam
 
 [Expert collection](/en/docs/roboevolve/collect) writes one HDF5 file per environment per episode by default. In `datasets/frames/metadata.json`, look under `episodes` for filenames and outcomes and under `fields` for the recorded streams and storage types.
 
+We will publish demonstrations by task in the [ModelScope training dataset](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data). The example below uses a locally recorded episode.
+
 ## Read an episode
 
 From the repository root, use `h5py` to open the first episode from the switch example.

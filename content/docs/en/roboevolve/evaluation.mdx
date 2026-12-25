@@ -5,7 +5,7 @@ description: "Connect a policy server, run one episode and save the per-environm
 
 ## Evaluate the switch task
 
-Prepare the [scene point cloud](/en/docs/roboevolve/assets#interiorgs) and start a policy server compatible with the [ACT interface](/en/docs/roboevolve/actions). Run this command from the RoboEvolve repository root. If you have no model weights, test the connection with the [XPolicyLab example](/en/docs/roboevolve/xpolicylab) first.
+Prepare the [scene point cloud](/en/docs/roboevolve/assets#interiorgs) and start a policy server compatible with the [ACT interface](/en/docs/roboevolve/actions). Run this command from the RoboEvolve repository root. If you don’t have a [policy checkpoint](/en/docs/roboevolve#training-resources), test the connection with the [XPolicyLab example](/en/docs/roboevolve/xpolicylab) first.
 
 ```bash
 bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \

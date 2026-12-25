@@ -5,7 +5,7 @@ description: "连接策略服务，运行一个回合并保存逐环境结果和
 
 ## 评测拨动开关
 
-准备好[场景点云](/zh/docs/roboevolve/assets#interiorgs)，启动兼容 [ACT 接口](/zh/docs/roboevolve/actions)的策略服务，在 RoboEvolve 仓库根目录执行以下命令。没有模型权重时，可先用 [XPolicyLab 示例](/zh/docs/roboevolve/xpolicylab)验证通信。
+准备好[场景点云](/zh/docs/roboevolve/assets#interiorgs)，启动兼容 [ACT 接口](/zh/docs/roboevolve/actions)的策略服务，在 RoboEvolve 仓库根目录执行以下命令。没有[策略权重](/zh/docs/roboevolve#training-resources)时，可先用 [XPolicyLab 示例](/zh/docs/roboevolve/xpolicylab)验证通信。
 
 ```bash
 bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \
