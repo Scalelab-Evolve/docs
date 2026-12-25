@@ -1,0 +1,45 @@
+---
+title: "单任务评测"
+description: "连接策略服务，运行一个回合并保存逐环境结果和录像。"
+---
+
+## 评测拨动开关
+
+准备好[场景点云](/zh/docs/roboevolve/assets#interiorgs)，启动兼容 [ACT 接口](/zh/docs/roboevolve/actions)的策略服务，在 RoboEvolve 仓库根目录执行以下命令。没有[策略权重](/zh/docs/roboevolve#training-resources)时，可先用 [XPolicyLab 示例](/zh/docs/roboevolve/xpolicylab)验证通信。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --report switch.json
+```
+
+默认连接 `ws://localhost:19000`，在一个无窗口环境中运行一轮。打开 `switch.json`，查看第一条记录的 `envs["0"].status`。值为 `success` 表示机器人已拨动开关。外层 `status` 为 `completed` 仅表示本轮评测完成。
+
+## 常用参数
+
+| 参数 | 说明 |
+| --- | --- |
+| `--task` | 选择[任务 ID](/zh/docs/roboevolve/tasks)，默认 `tabletop.turn_switch` |
+| `--host`、`--port` | 指定策略服务的主机和端口 |
+| `--eval-config` | 选择[观测与动作配置](/zh/docs/roboevolve/actions)，默认 `config/script/eval/roboevolve-v0.2.0.yml` |
+| `--seed`、`--scene-id` | 固定种子和背景，便于与[采集布局](/zh/docs/roboevolve/collect-batch)对照 |
+| `--episodes` | 指定每个世界的评测轮数，默认一轮 |
+| `--max-steps` | 覆盖控制步上限。拨动开关默认为 1020 步 |
+| `--report` | 将终端中的 JSON 结果另存为文件 |
+| `--no-eval-video` | 关闭默认开启的录像 |
+
+## 查看录像
+
+默认视频目录为 `RoboEvolve_data/eval/<任务 ID>/<运行编号>/video/`。追加 `--trajectory-dir runs/eval-switch` 后，首条视频位于 `runs/eval-switch/video/episode0.mp4`。默认评测配置只保存录像，不导出 HDF5 轨迹。
+
+视频上排是头部和左腕，下排是右腕和第三视角。默认右下格为空，追加 `--set sensor.camera.third_view.enabled=true` 可启用[第三视角](/zh/docs/roboevolve/rendering)。默认策略仍接收三路图像。
+
+## 超市 A1
+
+[超市取饮料](/zh/docs/roboevolve/first-scene)使用独立配置和适配该任务的策略。下例沿用场景示例中的 Isaac RTX，控制步上限为 1200。
+
+```bash
+bash script/launch/eval_policy.sh --eval-config config/script/eval/supermarket.yml \
+  --set render.backend=isaac_rtx
+```
+
+[并行评测](/zh/docs/roboevolve/eval-batch) · [成功率统计](/zh/docs/roboevolve/reports) · [RoboRSIBench 练习与盲考](/zh/docs/roborsibench/protocols)

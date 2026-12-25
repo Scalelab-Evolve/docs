@@ -1,32 +1,28 @@
 ---
-title: RoboEvolve
-description: RoboEvolve 是机器人操作仿真平台，提供超市、厨房和实验室场景，支持复现任务、执行动作和检查任务完成情况。
+title: "RoboEvolve"
+description: "在同一套仿真任务中采集专家示范、评测机器人策略，并用任务判据统计成功率。"
 ---
 
 <Overview lang="zh" simulator />
 
-## 一次仿真如何进行
+[操作任务集](/zh/docs/roboevolve/tasks)包含 10 项 ALOHA 双臂任务，覆盖桌面操作、移动抓取、试管操作、倒饮料和叠衣服。采集时由脚本专家控制机器人，评测时由策略输出动作。两者共用任务的场景配置和成功判据。
 
-以超市取饮料为例。任务 ID `supermarket.A_get_drink` 选择任务，随机种子决定这次运行的初始条件。场景加载后，策略可以读取相机图像和关节状态，控制机械臂取出指定的饮料。
+## 第一次运行
 
-任务判定函数（Check）会检查取出的饮料是否正确、瓶身在操作过程中是否保持直立，以及货架上的其他饮料是否仍然直立。报告分别记录完成状态和进度分，因此一次未完成的尝试也可能获得部分分数。
+[安装环境](/zh/docs/roboevolve/install) → [安装任务依赖](/zh/docs/roboevolve/dependencies) → [下载资产](/zh/docs/roboevolve/assets) → [拨动开关](/zh/docs/roboevolve/first-task)
 
-复现实验时，请记录任务 ID、随机种子、仿真配置、代码和资产版本。
+第一次运行只需准备一个背景。完成后，打开 [HDF5 轨迹](/zh/docs/roboevolve/dataset)检查相机图像和关节指令，或[回放示范](/zh/docs/roboevolve/replay)查看开关动作。
 
-## 场景与任务
+## 训练数据与策略权重 [#training-resources]
 
-| 场景 | 典型操作 | 任务 ID 前缀 |
-| --- | --- | --- |
-| 超市 | 取饮料、补货、扫码结账 | `supermarket.` |
-| 厨房 | 摆放食材、挂杯子、搬锅 | `kitchen.` |
-| 实验室 | 拾取指定试管、旋转管盖、移液 | `lab.` |
+RoboEvolve 将在 ModelScope 分批发布[训练数据](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data)和[策略权重](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints)。各任务的发布进度见对应仓库。采集专家示范需要[场景资产](/zh/docs/roboevolve/assets)，无需下载训练数据或权重。
 
-每个场景包含 10 个公开任务。仿真启动器使用完整任务 ID。RoboRSIBench 在选定场景后使用 A1 等短代号，具体映射见[场景与任务表](/zh/docs/roborsibench/tasks)。
+## 接入策略
 
-## 与 RoboRSIBench 的关系
+从 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 接收观测并返回动作，先跑通[单任务评测](/zh/docs/roboevolve/evaluation)，再[批量评测](/zh/docs/roboevolve/eval-batch)并[统计成功率](/zh/docs/roboevolve/reports)。使用 π0.5 做在线训练时，参见 [RLinf 接入](/zh/docs/roboevolve/rlinf)。
 
-RoboEvolve 负责场景、物理仿真、机器人控制和 Check。任务使用的模型、材质、碰撞几何和机器人资源由 [RoboRSIBenchAssets](https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets) 提供。
+若要评测策略如何从练习中积累经验并在盲考中解题，请使用 [RoboRSIBench](/zh/docs/roborsibench)。两者共用仿真环境和资产，评测协议各自独立。
 
-[RoboRSIBench](/zh/docs/roborsibench) 是运行在 RoboEvolve 上的独立评测插件，负责调度 Playground 和 Exam、管理策略工作区并汇总结果。盲考中，策略还需主动声明 `done`，且提交时的最终场景通过 Check，才能计为成功。
+## 扩展仿真环境
 
-首次使用可从[安装 RoboEvolve](/zh/docs/roboevolve/install)开始。完成[首个场景](/zh/docs/roboevolve/first-scene)后，即可进入[评测预检](/zh/docs/roborsibench/install)。
+从[仿真架构](/zh/docs/roboevolve/engine)了解一次控制步中场景、观测与动作如何衔接。可以[切换物理后端](/zh/docs/roboevolve/physics)、[配置渲染与相机](/zh/docs/roboevolve/rendering)，也可以通过[插件](/zh/docs/roboevolve/plugins)添加技能和任务判据。

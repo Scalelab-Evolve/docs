@@ -9,6 +9,8 @@ description: "评测机器人策略如何从练习中积累经验，在独立种
 
 要运行已有策略，请查阅 Policy Library 中的 [ASPIRE 接入与适配记录](/zh/docs/roborsibench/policy-library/aspire)。
 
+如果你要让模型直接控制 ALOHA 机器人并统计任务成功率，请转到 [RoboEvolve 策略评测](/zh/docs/roboevolve/evaluation)。本指南介绍带有练习、盲考和交卷环节的评测。
+
 ## 评测流程
 
 评测分为练习（Playground）和盲考（Exam）。服务端根据协议展开任务图，为每个节点指定策略源码和工作区版本。Zero-shot 跳过练习，Direct 在目标任务上练习，Transfer 从前置任务继承经验。每个盲考种子都从指定版本独立启动。

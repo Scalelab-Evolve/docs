@@ -1,0 +1,45 @@
+---
+title: "Evaluate one task"
+description: "Connect a policy server, run one episode and save the per-environment results and video."
+---
+
+## Evaluate the switch task
+
+Prepare the [scene point cloud](/en/docs/roboevolve/assets#interiorgs) and start a policy server compatible with the [ACT interface](/en/docs/roboevolve/actions). Run this command from the RoboEvolve repository root. If you don’t have a [policy checkpoint](/en/docs/roboevolve#training-resources), test the connection with the [XPolicyLab example](/en/docs/roboevolve/xpolicylab) first.
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --report switch.json
+```
+
+The launcher connects to `ws://localhost:19000` and runs one episode in a single headless environment. Open `switch.json` and read `envs["0"].status` in the first record. A value of `success` means the robot flipped the switch. The outer `status` of `completed` only means the evaluation loop finished.
+
+## Common options
+
+| Option | Purpose |
+| --- | --- |
+| `--task` | Select a [task ID](/en/docs/roboevolve/tasks). Defaults to `tabletop.turn_switch` |
+| `--host`, `--port` | Set the policy server host and port |
+| `--eval-config` | Select an [observation and action profile](/en/docs/roboevolve/actions). Defaults to `config/script/eval/roboevolve-v0.2.0.yml` |
+| `--seed`, `--scene-id` | Fix the seed and background to match a [collection layout](/en/docs/roboevolve/collect-batch) |
+| `--episodes` | Set the number of rounds per world. Defaults to one |
+| `--max-steps` | Override the control step budget. The switch task defaults to 1020 steps |
+| `--report` | Save a copy of the JSON results printed to the terminal |
+| `--no-eval-video` | Disable video recording, which is on by default |
+
+## View recordings
+
+Videos default to `RoboEvolve_data/eval/<task ID>/<run ID>/video/`. Add `--trajectory-dir runs/eval-switch` to save the first video at `runs/eval-switch/video/episode0.mp4`. The default evaluation profile records video and leaves HDF5 export off.
+
+The top row shows the head and left wrist. The bottom row shows the right wrist and an optional third-person view. Add `--set sensor.camera.third_view.enabled=true` to fill the empty tile with the [third-person view](/en/docs/roboevolve/rendering). The default policy still receives three images.
+
+## Supermarket A1
+
+[Drink retrieval](/en/docs/roboevolve/first-scene) uses a separate profile and requires a compatible policy. This example uses Isaac RTX and a budget of 1200 control steps.
+
+```bash
+bash script/launch/eval_policy.sh --eval-config config/script/eval/supermarket.yml \
+  --set render.backend=isaac_rtx
+```
+
+[Parallel evaluation](/en/docs/roboevolve/eval-batch) · [Success rates](/en/docs/roboevolve/reports) · [RoboRSIBench Playground and Exam](/en/docs/roborsibench/protocols)

@@ -1,0 +1,44 @@
+---
+title: 运行第一个任务
+description: 用脚本专家拨动开关，检查任务结果并读取第一条 HDF5 轨迹。
+---
+
+在[仿真环境](/zh/docs/roboevolve/install)中准备好[任务资产](/zh/docs/roboevolve/assets)、[Newton MJWarp、cuRobo 和 3DGS](/zh/docs/roboevolve/dependencies)。以下命令在 RoboEvolve 仓库根目录执行，无需策略服务。
+
+本例只用[一个 InteriorGS 背景](/zh/docs/roboevolve/assets#interiorgs)。保留命令中的 `--scene-id`。请使用新的输出目录，重复运行时同步修改下方读取轨迹的路径。
+
+## 运行专家
+
+```bash
+out=runs/switch
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+默认启动一个无窗口环境。首次加载 3DGS 背景时，编译 CUDA 扩展可能需要几分钟。可在 `runs/switch/logs/collect.log` 中查看进度。
+
+夹爪按下跷板开关后撤回。当开关关节走过至少 80% 的行程时，[开关判据](/zh/docs/roboevolve/aloha/turn_switch)通过。
+
+## 打开第一条轨迹
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+import h5py
+
+root = Path("runs/switch")
+report = json.loads((root / "report.json").read_text())
+print(report["session_completed"], report["task_success"])
+with h5py.File(root / "datasets/frames/data/episode0.hdf5") as episode:
+    print(episode["data/sensor/head_camera/rgb"].shape)
+    print(episode["data/robot/robot/target_qpos"].shape)
+PY
+```
+
+第一行依次表示会话完成和任务成功。两项都为 `True` 时，专家顺利完成任务。后两行分别为 `(T, 240, 320, 3)` 和 `(T, 16)`。`T` 是记录的帧数，随动作时长变化。
+
+若会话结束但未成功，先看 `report.json` 的 `episodes`。若未生成轨迹，检查 `runs/switch/metadata.json` 中的导出状态和 `runs/switch/logs/collect.log`。
+
+[查看数据字段](/zh/docs/roboevolve/dataset) · [录制四视角视频](/zh/docs/roboevolve/replay) · [接入策略服务](/zh/docs/roboevolve/xpolicylab)

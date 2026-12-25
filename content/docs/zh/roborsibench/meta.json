@@ -1,6 +1,6 @@
 {
   "title": "RoboRSIBench",
-  "description": "策略评测",
+  "description": "练习、盲考与经验迁移",
   "root": true,
   "pages": [
     "index",

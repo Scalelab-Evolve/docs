@@ -22,8 +22,19 @@ html > body[data-scroll-locked] {
 .wordmark span { font-weight:450; color:var(--color-fd-muted-foreground); }
 html:lang(zh) .prose { line-height: 1.92; }
 .prose :where(h2,h3) { letter-spacing:-.018em; }
-.prose :where(th,td) { line-height:1.66; }
-.prose :where(td code, p code, li code) { overflow-wrap:anywhere; }
+.prose :where(p code, li code) { overflow-wrap: anywhere; }
+
+/* Keep identifiers intact. Wide tables scroll inside the existing MDX wrapper. */
+.prose table :is(th, td) { line-height: 1.66; padding-inline: .4rem; }
+.prose table :is(th, code) { white-space: nowrap; }
+.prose table code { font-size: .78rem; }
+.prose table td { text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.prose table td:first-child,
+.prose table td:nth-child(2):nth-last-child(2) { min-width: 6em; }
+.prose table td:nth-child(3):last-child { min-width: 10em; }
+.prose table td:nth-child(2):last-child { min-width: 12em; }
+.prose table td a { word-break: keep-all; }
+
 .overview { margin:0 0 2rem; }
 .bench-flow, .start-links { display:grid; }
 .bench-flow {

@@ -1,0 +1,56 @@
+---
+title: "Simulation architecture"
+description: "Trace an action through the simulator and relate physics steps, control steps and camera samples."
+---
+
+## Platform layers
+
+RoboEvolve organizes simulation into six layers. During [expert collection](/en/docs/roboevolve/collect), a scripted expert calls [plugins](/en/docs/roboevolve/plugins) to plan and execute skills. During [policy evaluation](/en/docs/roboevolve/evaluation), an external policy predicts actions from observations. Both use the same scene, simulation engine and success criteria.
+
+<Architecture lang="en" alt="Six layers of RoboEvolve. Strategy selects actions. Plugin provides skills and task checks. Interface accepts commands and controls access. Observation collects images and state. Scene defines robots and environments. Engine handles physics, scene data exchange and rendering." />
+
+**Interface and Observation** determine what a policy can control and see. In [Pour a drink](/en/docs/roboevolve/aloha/pour_drink), the task check uses particle positions to measure whether the cup holds at least 150 mL. It also checks that the bottle stands upright near its starting point. The default [policy inputs](/en/docs/roboevolve/actions) include head and wrist images, joint states and the instruction. They exclude the measured volume and the extra camera view used for video.
+
+**Scene and Engine** let physics and rendering share one scene. The physics backend updates the robot and objects. The renderer reads poses and dynamic geometry through the scene representation labeled Fabric in the diagram and produces camera images. The backend names in the figure are examples. For v0.2.0 options and supported combinations, see [physics backends and solvers](/en/docs/roboevolve/physics) and [renderers and cameras](/en/docs/roboevolve/rendering).
+
+## From action to observation
+
+<Diagram lang="en" title="From action to observation" chart={`
+%%{init: {"flowchart": {"rankSpacing": 22, "nodeSpacing": 22, "padding": 8}}}%%
+flowchart TD
+    A["Expert or external policy"] -->|Action| B["Task session and world"]
+    B -->|Control targets| C["Physics backend"]
+    C -->|Poses and geometry| D["Scene data bridge"]
+    D --> E["Camera renderer"]
+    E -->|Images| F["Observation"]
+    C -->|Joint and object states| F
+    C -->|Task state| G["Task check"]
+    F --> H["Recorder or policy input"]
+`} />
+
+At each control step the session submits targets and the physics backend advances by `decimation` physics steps. The renderer reads the updated poses and dynamic geometry when a camera requests an image. Task checks can access simulation state directly. The recorder and policy each receive their configured fields.
+
+## Timesteps and sampling rates
+
+The default [switch task](/en/docs/roboevolve/aloha/turn_switch) illustrates how the three rates relate during expert collection.
+
+| Operation | Configuration | Rate (Hz) |
+| --- | --- | ---: |
+| Physics step | Advance by 1/240 s | 240 |
+| Control step | Update targets every 4 physics steps | 60 |
+| Regular sample | Record every 6 control steps | 10 |
+
+`EngineContext.step()` advances simulation time, `render()` refreshes the display and `capture()` samples cameras. Capturing an image does not advance physics. Action boundaries can add extra samples. Use [HDF5 timestamps](/en/docs/roboevolve/dataset) to align images with actions.
+
+## Backend interfaces
+
+| Interface | Responsibility |
+| --- | --- |
+| `EngineContext` | Initialize, step, reset and close an engine instance. |
+| `PhysicsBackend` | Advance physics and expose simulation state and a scene data source. |
+| `SceneDataBridge` | Connect a scene data source to a renderer. Each `SceneFrame` carries transforms, dynamic geometry and their revision numbers. |
+| `RendererBackend` | Bind scene data and capture requested camera images. |
+
+When implementing a renderer, call `frame.ready.wait()` before reading a `SceneFrame`. The data source owns the arrays. Copy any data needed across steps before the next write. See `roboevolve/engine/contracts.py` for the scene frame definition.
+
+[Choose the number of parallel environments](/en/docs/roboevolve/parallelism)

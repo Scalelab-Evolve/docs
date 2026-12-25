@@ -1,0 +1,54 @@
+---
+title: "Observations and actions"
+description: "Match the policy’s gripper dimensions and action rate to an evaluation profile, then check inputs and outputs."
+---
+
+## Choose an evaluation profile
+
+The paths below are relative to `config/script/eval/`. Pass the full path from the repository root, for example `--eval-config config/script/eval/roboevolve-v0.2.0/15hz.yml`.
+
+| Profile | `evaluation_id` | Values per gripper | Target limit |
+| --- | --- | ---: | ---: |
+| `roboevolve-v0.2.0.yml` | `evolve-act` | 1 | 1 |
+| `roboevolve-v0.2.0/base.yml` | `evolve` | 2 | 8 |
+| `roboevolve-v0.2.0/15hz.yml` | `evolve` | 2 | 15 |
+
+The target limit is the maximum number of targets executed per inference call. The default ACT interface observes the first finger of each gripper and copies the returned target to both fingers. The other profiles pass both finger positions separately. Check the [HDF5 joint order](/en/docs/roboevolve/dataset) when preparing training data.
+
+## Single-environment observations
+
+Each observation contains the task instruction `obs["instruction"]` and the environment index `obs["env_idx"]` within its world. Images and states arrive as NumPy arrays. Shapes below describe one environment.
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `obs["vision"][camera]["color"]` | `(H, W, 3)` | RGB image, `uint8` |
+| `obs["state"]["left_arm_joint_state"]` and `right_arm_joint_state` | `(6,)` each | Joint angles in radians |
+| `obs["state"]["left_ee_joint_state"]` and `right_ee_joint_state` | `(1,)` or `(2,)` each | Finger joint positions in meters |
+| `obs["state"]["chassis_pose"]` | `(7,)` | Mobile base position and `xyzw` quaternion in the environment frame |
+| `obs["state"]["chassis_velocity"]` | `(6,)` | Three linear and three angular velocity components of the mobile base |
+
+The `camera` keys are `cam_head`, `cam_left` and `cam_right`. The switch task defaults to `(240, 320, 3)` images. Changing the [camera resolution](/en/docs/roboevolve/rendering) changes the input size. The optional third-person view stays out of policy inputs.
+
+## Return an action sequence
+
+Return a nonempty sequence per environment. Each step is a flat dictionary. A fixed-base robot takes the four `*_joint_state` fields above as absolute joint targets. Use a one-dimensional array or list for each value, including a single ACT gripper target such as `[0.02]`.
+
+**Mobile base.** Add `chassis_velocity` to the four joint fields, with forward speed in meters per second followed by yaw rate in radians per second. Omit `chassis_pose` and the six-component velocity observation. Replace `get_action` in the [hold policy](/en/docs/roboevolve/xpolicylab) with this method to hold the joints and stop the base.
+
+```python
+def get_action(self):
+    action = {k: v for k, v in self.state.items() if k.endswith("_joint_state")}
+    action["chassis_velocity"] = [0.0, 0.0]
+    return [action]
+```
+
+## Inference and control steps
+
+The evaluator takes the smaller of the target limit and the shortest sequence returned for any active environment. After executing that segment it requests a new observation, discards unused targets and calls the policy again. `--max-steps` counts control steps, including navigation.
+
+- **Default profile and `base.yml`.** Each target takes one control step.
+- **`15hz.yml`.** The evaluator linearly interpolates joint targets at the control rate and holds base velocity between targets. At 60 Hz control, 15 targets span 60 control steps. Execution stops when an environment finishes or reaches its step limit.
+
+Grippers accept continuous targets by default. Before interpolation, the 15 Hz profile maps openings below 15% to fully closed and above 85% to fully open. With `--binary-gripper`, each control step fully opens the gripper if its normalized opening exceeds 0.5 and closes it otherwise.
+
+[Evaluate one task](/en/docs/roboevolve/evaluation) · [Run batches](/en/docs/roboevolve/eval-batch)

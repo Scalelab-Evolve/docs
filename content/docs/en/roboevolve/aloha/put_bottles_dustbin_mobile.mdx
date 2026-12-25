@@ -1,0 +1,33 @@
+---
+title: "Discard two bottles"
+description: "Pick up two bottles at the table, move them into the bin and stop the base."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `mobile.put_bottles_dustbin_mobile` | `aloha-agilex-mobile` | `newton_mjwarp` | 2400 |
+
+## Scene and actions
+
+Two bottles sit on a table away from the bin. Face the midpoint between the bottles, pick up one with each arm and drive to the bin. Release both bottles and set the [base velocity command](/en/docs/roboevolve/actions) `chassis_velocity` to zero.
+
+## Success criteria
+
+- All collision hull vertices of **both bottles** lie inside the bin’s bounds in its local frame, with 3 cm of clearance on each side, 13 mm at the bottom and 5 mm at the top.
+- The **base** has stopped. Measured translational speed is below 0.015 m/s and absolute yaw rate is below 0.03 rad/s.
+
+Check implementation · `task/mobile/put_bottles_dustbin_mobile.py` → `_delivered`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task mobile.put_bottles_dustbin_mobile
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task mobile.put_bottles_dustbin_mobile
+```

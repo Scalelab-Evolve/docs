@@ -1,0 +1,50 @@
+---
+title: "Task configuration and instructions"
+description: "Find the configuration for a task ID, inspect defaults and read the instruction for each environment."
+---
+
+## Find a task profile
+
+For [Flip a switch](/en/docs/roboevolve/aloha/turn_switch), pass `--task tabletop.turn_switch` to both launchers. Evaluation reuses the scene settings from collection and adds a policy adapter and a step limit.
+
+| Setting | Location in the repository |
+| --- | --- |
+| Task list, robot and camera defaults | `config/script/collect/roboevolve-v0.2.0.yml` |
+| Task seed and initial robot pose | `config/script/collect/roboevolve-v0.2.0/turn_switch.yml` |
+| Shared physics and planner settings | `config/script/collect/roboevolve-v0.2.0/defaults/` |
+| Backgrounds, work surfaces and objects | `tasks.turn_switch` in `config/world/task_config/tabletop.yml` |
+| Instruction templates | `config/task_instruction/tabletop/turn_switch.json` |
+| Evaluation step limits | `max_steps` in `config/script/eval/roboevolve-v0.2.0/base.yml` |
+| Policy adapter and action rate | [Evaluation profiles](/en/docs/roboevolve/actions) |
+
+Use the full ID from the [task catalog](/en/docs/roboevolve/tasks) when switching tasks. AutoBio filenames use the `autobio_` prefix. For example, `autobio.transfer_tube` maps to `autobio_transfer_tube.yml` and `autobio_transfer_tube.json`.
+
+## Inspect the resolved settings
+
+After [preparing the assets](/en/docs/roboevolve/assets), run the following snippet from the repository root. It parses the collection arguments without launching the simulator and prints the task, robot, physics backend, renderer and camera resolution.
+
+```bash
+bash script/launch/roboevolve-python.sh - <<'PY'
+from script.collect_data import parse_collection_args
+
+cfg = parse_collection_args(["--task", "tabletop.turn_switch"])
+print(cfg.task, cfg.task_options["robot_name"], cfg.physics)
+print(cfg.render["backend"], cfg.sensor["camera"]["width"], cfg.sensor["camera"]["height"])
+PY
+```
+
+```text
+tabletop.turn_switch aloha-agilex newton_mjwarp
+isaac_rtx 320 240
+```
+
+Append `"--camera-mode", "preview"` to the argument list to change the camera resolution to `640 480`.
+
+## Read the current instruction
+
+After each reset, evaluation calls `task.instruction(env_id)` by default. The policy reads the resulting instruction from `obs["instruction"]`.
+
+- [Put two objects in a drawer](/en/docs/roboevolve/aloha/put_object_cabinet) uses the template `Put {items} in the lower drawer, then close it.`. The task fills `{items}` with the names of the two objects in this episode.
+- [Transfer a test tube](/en/docs/roboevolve/aloha/autobio_transfer_tube) specifies the left or right arm based on the source rack’s location. Instructions can differ across environments in a batch.
+
+If you set `run.instruction` in the evaluation profile, placeholders expand only for an exact match with a registered task template. Other text passes through unchanged. Check `envs[id].instruction` in the [evaluation report](/en/docs/roboevolve/reports) to see what the policy received.

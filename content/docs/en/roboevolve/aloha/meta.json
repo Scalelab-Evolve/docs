@@ -1,0 +1,16 @@
+{
+  "title": "Manipulation Suite",
+  "defaultOpen": false,
+  "pages": [
+    "turn_switch",
+    "open_laptop",
+    "open_microwave",
+    "put_object_cabinet",
+    "put_bottles_dustbin_mobile",
+    "place_pizza_oven_mobile",
+    "autobio_screw_loose",
+    "autobio_transfer_tube",
+    "pour_drink",
+    "fold_cloth"
+  ]
+}

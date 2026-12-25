@@ -1,32 +1,28 @@
 ---
-title: RoboEvolve
-description: RoboEvolve is a robot manipulation simulator for supermarket, kitchen and laboratory tasks. Reproduce a scene, control a robot and inspect task outcomes.
+title: "RoboEvolve"
+description: "Collect expert demonstrations and evaluate robot policies in the same simulation tasks, using the same success criteria."
 ---
 
 <Overview lang="en" simulator />
 
-## How a simulation works
+The [Manipulation Suite](/en/docs/roboevolve/tasks) includes ten bimanual ALOHA tasks spanning tabletop manipulation, mobile pick-and-place, lab work, pouring and folding. A scripted expert controls the robot during collection. A policy supplies actions during evaluation. Both use the task’s scene configuration and success criteria.
 
-Consider retrieving a drink. The ID `supermarket.A_get_drink` selects the task and a seed determines the initial conditions. A policy can read camera images and joint positions, then command the arm to retrieve the requested bottle.
+## First run
 
-The task evaluator (Check) verifies the bottle’s identity, whether it stayed upright during handling and whether other drinks remained upright. The report separates completion from progress, so an incomplete attempt can earn partial credit.
+[Install RoboEvolve](/en/docs/roboevolve/install) → [Install task dependencies](/en/docs/roboevolve/dependencies) → [Download assets](/en/docs/roboevolve/assets) → [Flip a switch](/en/docs/roboevolve/first-task)
 
-Record the task ID, seed, simulation settings, code revision and asset revision to reproduce a run.
+You only need one background for the first run. Inspect the camera images and joint commands in the [HDF5 trajectory](/en/docs/roboevolve/dataset) or [replay the demonstration](/en/docs/roboevolve/replay).
 
-## Scenes and tasks
+## Training data and policy checkpoints [#training-resources]
 
-| Scene | Example operations | Task ID prefix |
-| --- | --- | --- |
-| Supermarket | Retrieve drinks, restock shelves and scan products | `supermarket.` |
-| Kitchen | Place ingredients, hang a mug and carry a pot | `kitchen.` |
-| Laboratory | Pick a tube, turn a cap and aspirate liquid | `lab.` |
+We will release [training data](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Data) and [policy checkpoints](https://www.modelscope.cn/models/zanxinchen/RoboEvolve-Preview-Checkpoints) in batches on ModelScope. Check each repository for task availability. To collect expert demonstrations, install the [scene assets](/en/docs/roboevolve/assets). Training data and checkpoints are optional for collection.
 
-Each scene has ten public tasks. The simulator uses full task IDs. RoboRSIBench uses short codes such as A1 within a selected scene. See [Scenes and tasks](/en/docs/roborsibench/tasks) for the mapping.
+## Connect a policy
 
-## How RoboRSIBench fits in
+Receive observations and return actions with [XPolicyLab](/en/docs/roboevolve/xpolicylab). Start with [one task](/en/docs/roboevolve/evaluation), then [run a batch](/en/docs/roboevolve/eval-batch) and [calculate success rates](/en/docs/roboevolve/reports). For online training with π0.5, see the [RLinf integration](/en/docs/roboevolve/rlinf).
 
-RoboEvolve handles scenes, physics, robot control and Check. [RoboRSIBenchAssets](https://www.modelscope.cn/datasets/byml2024/RoboRSIBenchAssets) supplies models, materials, collision geometry and robot resources.
+To evaluate how policies learn from practice and solve unseen exam episodes, use [RoboRSIBench](/en/docs/roborsibench). The two projects share the simulator and assets and use separate evaluation protocols.
 
-[RoboRSIBench](/en/docs/roborsibench) is a separate evaluation plugin. It schedules Playground and Exam sessions, manages policy workspaces and aggregates results. Exam success requires an explicit `done` declaration and a passing Check on the final scene at submission.
+## Extend the simulator
 
-Start with [installation](/en/docs/roboevolve/install) and [run a first scene](/en/docs/roboevolve/first-scene) before [benchmark preflight](/en/docs/roborsibench/install).
+Follow one control step through the [simulation architecture](/en/docs/roboevolve/engine). You can [switch physics backends](/en/docs/roboevolve/physics), [configure rendering and cameras](/en/docs/roboevolve/rendering) or add skills and success checks with [plugins](/en/docs/roboevolve/plugins).

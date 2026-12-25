@@ -1,0 +1,35 @@
+---
+title: "移动入炉"
+description: "握住披萨盘把手，移动到烤箱前，将烤盘放入上层并关门。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `mobile.place_pizza_oven_mobile` | `aloha-agilex-mobile` | `newton_mjwarp` | 6000 |
+
+## 场景与操作
+
+移动机器人从取物台抓住披萨盘的把手，驶向烤箱。打开上层炉门，将烤盘水平放到上层烤架上，撤出夹爪再关门。每个控制步同时下发[底盘速度和双臂目标](/zh/docs/roboevolve/actions)。
+
+## 成功条件
+
+- **烤盘**的整个碰撞包络都在上层炉腔内，边界容差为 5 mm。把手也计入包络。
+- **上层炉门**相对闭合位置的角度绝对值不超过 10°。
+
+若烤盘已放上烤架仍未通过，请检查把手是否伸出门框。
+
+判定实现　`task/mobile/place_pizza_oven_mobile.py` → `_finished`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task mobile.place_pizza_oven_mobile
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task mobile.place_pizza_oven_mobile
+```

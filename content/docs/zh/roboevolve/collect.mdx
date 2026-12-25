@@ -1,0 +1,43 @@
+---
+title: "采集专家轨迹"
+description: "用内置专家完成一次拨动开关任务，检查任务结果和轨迹文件。"
+---
+
+[操作任务集](/zh/docs/roboevolve/tasks)中的每个任务都提供了脚本专家。完成[环境安装](/zh/docs/roboevolve/install)和[开关场景的资产准备](/zh/docs/roboevolve/assets#interiorgs)后，在 RoboEvolve 仓库根目录运行，无需启动策略服务。
+
+## 采集单条轨迹
+
+如果已运行[第一个任务](/zh/docs/roboevolve/first-task)，可以直接查看 `runs/switch`。每次重新采集时，请将 `out` 改为新目录。
+
+```bash
+out=runs/switch
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+默认启动一个无窗口环境。专家执行动作时，采集器同步记录头部和左右腕相机图像、关节位置与控制目标。
+
+## 检查采集结果
+
+先打开 `$out/report.json`。`session_completed` 表示会话是否完成，`task_success` 表示是否达到[任务目标](/zh/docs/roboevolve/aloha/turn_switch)。各回合的判定结果在 `episodes` 中。
+
+| 相对于 `$out` 的路径 | 用途 |
+| --- | --- |
+| `datasets/frames/data/episode0.hdf5` | 读取[第一条轨迹](/zh/docs/roboevolve/dataset) |
+| `datasets/frames/metadata.json` | 查询各回合的文件名、帧数、结果和数据字段 |
+| `metadata.json` | 查看会话及导出状态。HDF5 写入完成后，`exports.frames.status` 为 `completed` |
+| `configs/runtime.yml`、`configs/worlds/*.yml` | 核对运行时配置和各世界的配置 |
+| `logs/collect.log` | 排查启动、仿真和写入错误 |
+
+## 常用参数
+
+| 参数 | 说明 |
+| --- | --- |
+| `--task` | 按[任务 ID](/zh/docs/roboevolve/tasks)加载本体、专家和求解器配置 |
+| `--seed` | 指定启动种子，默认值由任务配置决定 |
+| `--num-envs`、`--num-scenes` | 设置环境总数和可用背景数上限，见[并行采集](/zh/docs/roboevolve/collect-batch) |
+| `--trajectory-dir` | 指定轨迹目录并启用录制 |
+| `--report` | 将任务判定和最终状态另存为 JSON 报告 |
+| `--dataset` | 默认使用 `hdf5`。安装 [LeRobot 写入依赖](/zh/docs/roboevolve/dataset#lerobot)后可选 `lerobo` |
+
+[录制四视角视频](/zh/docs/roboevolve/replay)

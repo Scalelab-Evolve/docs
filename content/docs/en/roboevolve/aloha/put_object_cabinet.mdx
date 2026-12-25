@@ -1,0 +1,35 @@
+---
+title: "Put two objects in a drawer"
+description: "Place both requested objects in the lower drawer and push it closed."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.put_object_cabinet` | `aloha-agilex` | `newton_mjwarp` | 4200 |
+
+## Scene and actions
+
+A two-drawer cabinet and two objects sit on the table. Read the object names in the [task instruction](/en/docs/roboevolve/configuration) after each reset. Open the lower drawer, place both objects inside one at a time, then check for protruding parts before closing it.
+
+## Success criteria
+
+- Both **objects** fit inside the lower drawer. Each collision shape stays below the top of the compartment and its lowest point is within 8 mm of the drawer floor.
+- The **lower drawer** joint is within 12 mm of its fully closed position.
+
+The check runs again as the drawer closes. If the state stays at `closing`, check whether an object slipped out.
+
+Check implementation · `task/tabletop/put_object_cabinet.py` → `_contained_and_closed`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.put_object_cabinet
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.put_object_cabinet
+```

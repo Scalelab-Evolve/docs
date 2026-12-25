@@ -1,0 +1,45 @@
+---
+title: "插件总览"
+description: "按功能查找插件模块和工具名，确认任务需要加载的模块与运行依赖。"
+---
+
+## 模块与工具
+
+插件模块负责注册工具。任务通过 `cfg.tools` 声明要加载的模块，通过 `cfg.plugins` 按模块名传入配置。在任务会话中，按工具名调用具体功能。
+
+例如，[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)加载 `perception` 模块后，可以在 `run_episode(self, session)` 中调用 `perception.read` 读取开关的关节位置。
+
+```python
+perception = session.tools("perception")
+qpos = perception.read("actor/switch/qpos")
+```
+
+模块名和工具名前缀可以不同。例如，`tool.planner` 注册 `planner.plan`，通过 `session.tools("planner")` 访问。
+
+## 按功能查找
+
+| 模块 | 工具示例 | 用途 |
+| --- | --- | --- |
+| `randomizer` | `interaction.place_objects` | 加载布局工具，根据[场景与回合配置](/zh/docs/roboevolve/collect-batch)选择物体并采样位置。 |
+| `interaction` | `scene.reset` | 重置选中的仿真环境。 |
+| `perception` | `perception.read` | 读取当前会话获准访问的观测字段。 |
+| `tool.planner` | `planner.plan` | 将路径请求交给相应的规划器。 |
+| `skill` | `skill.pick`、`skill.place` | 组合[抓放、双臂和材料操作技能](/zh/docs/roboevolve/skills)。 |
+| `skill.navigation` | `navigation.move_to_pose` | 将移动底盘驶向目标位姿。 |
+| `check` | `check.step`、`check.result` | 更新任务判定状态并读取结果。 |
+| `dataset` | `datasets.save`、`datasets.finish` | 记录[专家轨迹](/zh/docs/roboevolve/collect)并完成导出。 |
+| `eval` | `eval.run` | 执行[策略闭环评测](/zh/docs/roboevolve/evaluation)。 |
+
+## 运行依赖
+
+上表中的模块随 RoboEvolve v0.2.0 提供。`skill` 会加载布料和流体技能。移动任务还需加载 `skill.navigation`。根据用途准备以下依赖。
+
+| 用途 | 依赖 |
+| --- | --- |
+| 机械臂运动规划 | 按机器人配置安装 [cuRobo](/zh/docs/roboevolve/dependencies#curobo) 或 [Pink](/zh/docs/roboevolve/dependencies#pink)。 |
+| 叠衣服、倒饮料 | 默认配置需要 [LambdaSim](/zh/docs/roboevolve/dependencies#lambdasim) 运行库。 |
+| LeRobot 导出 | 安装写入依赖并选择 [`--dataset lerobo`](/zh/docs/roboevolve/dataset)。 |
+| 外部策略评测 | 准备 [XPolicyLab 客户端与策略服务](/zh/docs/roboevolve/xpolicylab)。 |
+| Playground 与 Exam | 单独安装 [RoboRSIBench 插件](/zh/docs/roborsibench/install)。 |
+
+[编写第一个插件](/zh/docs/roboevolve/plugin-tools)

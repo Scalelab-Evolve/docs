@@ -1,0 +1,33 @@
+---
+title: "双瓶投放"
+description: "移动到桌前取走两只瓶子，将它们放进垃圾桶并停稳底盘。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `mobile.put_bottles_dustbin_mobile` | `aloha-agilex-mobile` | `newton_mjwarp` | 2400 |
+
+## 场景与操作
+
+两只瓶子放在取物桌上，垃圾桶位于另一处。让车头朝向两瓶的中点，左右臂各取一瓶，再驶向垃圾桶。放下两瓶后，将[底盘速度指令](/zh/docs/roboevolve/actions) `chassis_velocity` 归零。
+
+## 成功条件
+
+- **两只瓶子**的所有碰撞包络顶点都须位于桶的有效范围内。在桶的局部坐标系中，四周各留 3 cm，底部留 13 mm，顶部留 5 mm。
+- **底盘**的实测平移速度小于 0.015 m/s，偏航角速度的绝对值小于 0.03 rad/s。
+
+判定实现　`task/mobile/put_bottles_dustbin_mobile.py` → `_delivered`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task mobile.put_bottles_dustbin_mobile
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task mobile.put_bottles_dustbin_mobile
+```

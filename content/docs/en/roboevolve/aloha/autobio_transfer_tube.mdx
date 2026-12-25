@@ -1,0 +1,34 @@
+---
+title: "Transfer a test tube"
+description: "Use the instructed arm to transfer the tube from a side rack to an open well in the center rack and release it."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `autobio.transfer_tube` | `aloha-agilex` | `mujoco-autobio` | 900 |
+
+## Scene and actions
+
+The target rack is in the center and the source rack can appear on either side. Read the [current instruction](/en/docs/roboevolve/configuration) after reset and use the arm on the source side. Lift the tube vertically, seat it in any open well in the center rack and release it.
+
+## Success criteria
+
+- The tip and the point where the tube axis crosses the rack surface align with the **same well**. Both points are within 1.23 mm of the well center along each horizontal axis.
+- **Tip depth** is within 2 mm of the seated position. The tube tilts at most 2° from the target rack’s vertical axis.
+- The measured normalized opening of the **source-side gripper** exceeds 0.8.
+
+Check implementation · `task/autobio/transfer_tube.py` → `_tube_transferred`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task autobio.transfer_tube
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task autobio.transfer_tube
+```

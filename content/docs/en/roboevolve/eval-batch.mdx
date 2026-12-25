@@ -1,0 +1,51 @@
+---
+title: "Parallel and multi-task evaluation"
+description: "Connect a batch policy, repeat trials across four environments and save a separate report for each task."
+---
+
+## Run four environments in one scene
+
+[Download the InteriorGS point clouds](/en/docs/roboevolve/assets#interiorgs) for automatic scene selection and start a policy server that supports batched inference. This example uses the [15 Hz action format](/en/docs/roboevolve/actions) with two values per gripper.
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch \
+  --eval-config config/script/eval/roboevolve-v0.2.0/15hz.yml \
+  --num-envs 4 --num-scenes 1 --episodes 2 --no-eval-video --report batch.json
+```
+
+| Option | Effect |
+| --- | --- |
+| `--num-envs 4` | Use four environments. The launcher enables batch calls above one environment |
+| `--num-scenes 1` | Share one scene across all four environments. With `2` and two available backgrounds, the launcher runs two worlds in sequence with two environments each |
+| `--episodes 2` | Run each world twice with a reset between rounds. Layouts and instructions may change |
+
+This run produces two records in `batch.json` with four environments each, for eight trials. Multi-scene runs also write individual reports under `worlds/<scene ID>/`. Use only the main report when [computing success rates](/en/docs/roboevolve/reports).
+
+## Connect a batch policy
+
+Use `reset()` to clear history at the start of each round. In `update_obs_batch(rows)`, track state by `env_idx`. In `get_action_batch(env_ids)`, return one nonempty action sequence per active environment in the order requested.
+
+Add these methods to the `Hold` class in the [XPolicyLab example](/en/docs/roboevolve/xpolicylab) and restart the server. Append `--max-steps 2` to the switch command above for a short batch communication test.
+
+```python
+def update_obs_batch(self, rows):
+    self.rows = {row["env_idx"]: row["state"] for row in rows}
+
+def get_action_batch(self, env_ids):
+    return [[self.rows[i]] for i in env_ids]
+```
+
+Finished environments leave the active list, so always follow the order in `env_ids`. An `env_idx` identifies an environment within one world. Explicitly setting `--policy_name ACT` restricts evaluation to a single environment.
+
+## Run several tasks in sequence
+
+Each invocation runs one task. This example returns to the default single-environment ACT profile and requires one service that supports all three tasks.
+
+```bash
+for task in tabletop.turn_switch tabletop.open_laptop tabletop.open_microwave; do
+  bash script/launch/eval_policy.sh --task "$task" \
+    --no-eval-video --report "runs/$task/eval.json" || break
+done
+```
+
+For SFT and RL comparisons, use separate report directories for each policy. Match scenes, seeds, action frequency and control step budgets.

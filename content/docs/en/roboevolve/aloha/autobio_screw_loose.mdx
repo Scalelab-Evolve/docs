@@ -1,0 +1,38 @@
+---
+title: "Loosen a tube cap"
+description: "Steady the tube, unscrew the cap and hold it clear of the tube."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `autobio.screw_loose` | `aloha-agilex` | `mujoco-autobio` | 5900 |
+
+## Scene and actions
+
+A capped tube stands upright in a rack. The expert braces the tube with the left arm, grasps the cap with the right and rotates the wrist in stages. Once the thread disengages, lift the cap clear and keep holding it.
+
+## Success criteria
+
+The default MuJoCo AutoBio backend requires **three consecutive checks** with all of the following conditions met.
+
+- The thread has disengaged and both cap-to-tube contact readings are zero.
+- The gripping fingertips still touch the cap.
+- The cap reference point is more than 15 cm above the tube origin.
+
+The state advances from `working` through `lifting` and `holding` to completion. Inspect `sensor/screw/contacts` in the recording to diagnose contact loss. Initial misalignment, penetration into the tube, a cap outside the workspace or a dropped cap can end the episode early.
+
+Check implementation · `task/autobio/screw_loose.py` → `_cap_loosened`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task autobio.screw_loose
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task autobio.screw_loose
+```

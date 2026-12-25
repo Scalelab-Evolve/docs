@@ -13,6 +13,13 @@ export const metadata: Metadata = {
 
 // Fumadocs scopes translation keys by component and accessibility context.
 const chinese = {
+  'Image Viewer(image zoom)(aria-label)': '图片查看器',
+  'Images(image zoom)(aria-label)': '图片',
+  'carousel(image zoom)(aria-roledescription)': '轮播图',
+  'slide(image zoom)(aria-roledescription)': '幻灯片',
+  'Zoom In(image zoom)(aria-label)': '放大',
+  'Zoom Out(image zoom)(aria-label)': '缩小',
+  'Close(image zoom)(aria-label)': '关闭',
   'Search(search trigger)': '搜索文档',
   'Open Search(search trigger)(aria-label)': '打开搜索',
   'Search(search dialog)': '搜索文档',

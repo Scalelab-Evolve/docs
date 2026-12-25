@@ -1,0 +1,36 @@
+---
+title: "Flip a switch"
+description: "Press one end of the rocker until the switch reaches the target position."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.turn_switch` | `aloha-agilex` | `newton_mjwarp` | 1020 |
+
+## Scene and actions
+
+A rocker switch sits on a wooden block. Locate the switch and check its orientation after each reset. Close the gripper, press along the arc of the rocker with the fingertips, then withdraw.
+
+## Success criteria
+
+The switch joint must reach **80%** of its range measured from the lower limit. The check uses `qpos ≥ q_min + 0.8 × (q_max − q_min)`.
+
+If the fingertips touch the rocker but the state remains `turning`, check the direction of the press and the joint position.
+
+Check implementation · `task/tabletop/turn_switch.py` → `_switch_turned`
+
+## Run the task
+
+The examples use the [first task’s background](/en/docs/roboevolve/assets#interiorgs). Once you have the full set, omit `--scene-id` to sample from the task’s scene pool.
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444
+```

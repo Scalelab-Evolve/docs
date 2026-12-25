@@ -1,0 +1,46 @@
+---
+title: "运行任务场景"
+description: "在 Kit 窗口中观察专家操作，指定 3DGS 背景或只查看初始布局。"
+---
+
+## 观察专家操作
+
+完成[资产准备](/zh/docs/roboevolve/assets)后，在 RoboEvolve 根目录运行以下命令。两个示例都会打开 Kit 窗口，运行内置专家并关闭轨迹写入。
+
+**拨动开关**使用 [Newton MJWarp](/zh/docs/roboevolve/dependencies#newton)，需要提前准备 [InteriorGS 背景](/zh/docs/roboevolve/assets#interiorgs) `0637_841444`。
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --set headless=false --visualizer kit --set data.enabled=false
+```
+
+**移取试管**使用 [MuJoCo AutoBio](/zh/docs/roboevolve/dependencies#autobio)。资产包已包含 `lab1` 背景，可直接使用。
+
+```bash
+bash script/launch/collect.sh --task autobio.transfer_tube --scene-id lab1 \
+  --set headless=false --visualizer kit --set data.enabled=false
+```
+
+在无显示器的服务器上运行时，省略 `--set headless=false --visualizer kit`。要保存图像和关节目标，请参阅[专家采集](/zh/docs/roboevolve/collect)。
+
+## 选择任务与场景
+
+| 参数 | 用法 |
+| --- | --- |
+| `--task` | 指定[任务表](/zh/docs/roboevolve/tasks)中的完整任务 ID。 |
+| `--seed` | 设置启动种子。省略时使用[任务配置](/zh/docs/roboevolve/configuration)中的值。 |
+| `--scene-id` | 固定任务场景池中的一个 3DGS 背景。 |
+| `--num-scenes` | 限制抽取的背景数量。指定 `--scene-id` 后此参数不生效。 |
+
+同一个背景可搭配不同的桌面与物体。复现布局时，请保持任务 ID、种子、场景参数和环境数量一致。`--num-scenes 1` 仍可能抽取背景并派生新种子，详见[批量采集](/zh/docs/roboevolve/collect-batch)。
+
+## 只观察初始布局
+
+如果希望机器人保持静止，在仓库根目录新建 `preview.py`，让仿真等待 1800 步。
+
+```python
+def observe(task, session, steps=1800):
+    session.scene.wait(steps=steps)
+```
+
+在任一启动命令末尾追加 `--program preview:observe`。等待结束后会话自动退出。

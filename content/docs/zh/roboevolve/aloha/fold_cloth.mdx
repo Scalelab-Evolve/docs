@@ -1,0 +1,34 @@
+---
+title: "叠衣服"
+description: "将两侧衣袖向内收，再把下摆折向领口，最后松开双手。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.fold_cloth` | `aloha-agilex` | `lambdasim` | 2400 |
+
+## 场景与操作
+
+桌上铺着一件 T 恤、衬衫或毛衣。将两侧衣袖向内折，再将下摆折向领口，最后松开双手。默认使用 [LambdaSim](/zh/docs/roboevolve/physics) 的 `verafiber_xpbd` 求解器。评测时，夹爪开合指令控制指尖附近布料粒子的吸附与释放。
+
+## 成功条件
+
+- **衣袖和下摆**按区域中心到对应目标中心的三维距离判定。两侧衣袖各不超过 15 cm，下摆两角各不超过 10 cm。
+- **下摆边界**的最大高度差不超过 9 cm，所有粒子坐标须为有限值。对于衬衫，还要求最低粒子与桌面的高度差不超过 2 cm。
+- **左右夹爪**的实测归一化开度均至少为 0.9。
+
+判定实现　`task/tabletop/fold_cloth.py` → `_folded`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.fold_cloth
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.fold_cloth
+```

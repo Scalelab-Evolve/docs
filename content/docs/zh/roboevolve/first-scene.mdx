@@ -1,47 +1,23 @@
 ---
-title: 运行首个场景
-description: 让机器人在超市 A1 保持静止三个仿真步，核对任务判定，再切换到厨房或实验室。
+title: 基准场景示例
+description: 在 RoboEvolve 中加载 RoboRSIBench 的超市 A1 场景。
 ---
 
-先完成[安装 RoboEvolve](/zh/docs/roboevolve/install)。本例无需策略或模型账号。在 RoboEvolve 主仓根目录运行以下命令。
-
-## 启动超市 A1
-
-首次启动需要编译着色器，可能要等几分钟。下面的命令会新建会话目录并关闭数据集录制。
+安装[共享资产包](/zh/docs/roboevolve/assets#modelscope)后，在仓库根目录运行。此例使用 [Isaac RTX](/zh/docs/roboevolve/rendering) 加载超市取饮料场景，机器人保持静止，不保存轨迹。
 
 ```bash
-mkdir -p runs
-out=$(mktemp -d "$PWD/runs/scene.XXXXXX")
-bash script/launch/roboevolve-python.sh -m script.collect_data \
-  --task supermarket.A_get_drink --seed 2234 --num-envs 1 --headless \
-  --dataset hdf5 --set data.enabled=false --set render.engines=1 \
-  --session-options '{"steps":3}' --trajectory-dir "$out" --report "$out/report.json"
-python - "$out/report.json" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    r = json.load(f)
-print(r["session_completed"], r["task_success"], r["checks"][r["task"]]["metadata"]["scores"])
-PY
+bash script/launch/collect.sh --task supermarket.A_get_drink \
+  --set render.backend=isaac_rtx --set data.enabled=false
 ```
 
-参考环境的输出是 `True False [10.0]`，三个值按以下顺序排列。
+此处使用 `--set render.backend=isaac_rtx` 覆盖超市配置中的 OVRTX。命令只加载场景并等待若干步。要验证基准评测入口，请运行 [RoboRSIBench 预检](/zh/docs/roborsibench/install)。
 
-| 字段 | 如何理解 |
-| --- | --- |
-| `session_completed` | 仿真会话是否正常结束并生成报告。 |
-| `task_success` | 机器人是否满足完成条件。这里机器人保持静止，未完成任务符合预期。 |
-| `checks[task].metadata.scores` | 每个并行环境的进度得分。即使任务未完成，也可能得到部分分数。 |
+在模拟器里使用完整的任务 ID。基准评测使用场景配置和任务代号，同一代号在不同场景下对应不同任务。
 
-打开 `$out/report.json` 可以查看当前任务状态和布局编号。复现场景时，保持任务 ID、种子和资产版本一致。重复实验请重新执行整个命令块，为新会话创建独立目录。
-
-## 换一个场景
-
-修改示例中的 `--task` 即可切换任务。仿真命令使用完整任务 ID，评测命令在对应场景配置中使用简短代号。
-
-| 场景 | 仿真任务 ID | 评测配置和代号 |
+| 场景 | 任务 ID | 基准配置与代号 |
 | --- | --- | --- |
-| 超市 | `supermarket.A_get_drink` | `supermarket.yml` · `A1` |
-| 厨房 | `kitchen.A_place_ingredient` | `kitchen.yml` · `A1` |
-| 实验室 | `lab.A_pick_designated_tube` | `lab.yml` · `A1` |
+| 超市 | `supermarket.A_get_drink` | `supermarket.yml` · A1 |
+| 厨房 | `kitchen.A_place_ingredient` | `kitchen.yml` · A1 |
+| 实验室 | `lab.A_pick_designated_tube` | `lab.yml` · A1 |
 
-[查看全部任务](/zh/docs/roborsibench/tasks) · [接入 RoboRSIBench](/zh/docs/roborsibench/quickstart)
+[完整基准任务表](/zh/docs/roborsibench/tasks) · [运行基准评测](/zh/docs/roborsibench/quickstart)

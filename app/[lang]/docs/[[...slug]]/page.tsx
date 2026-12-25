@@ -19,7 +19,16 @@ export default async function Page({ params }: Props) {
   const { body: MDX, toc } = await page.data.load();
   return (
     <DocsPage toc={toc} full={page.data.full}>
-      <DocsTitle>{page.data.title}</DocsTitle>
+      {page.slugs[0] === 'roboevolve' ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <DocsTitle className="text-balance max-sm:text-2xl">{page.data.title}</DocsTitle>
+          <span className="rounded border border-fd-border px-2 py-0.5 text-xs font-medium text-fd-muted-foreground">
+            v0.2.0
+          </span>
+        </div>
+      ) : (
+        <DocsTitle>{page.data.title}</DocsTitle>
+      )}
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody><MDX components={getMDXComponents()} /></DocsBody>
     </DocsPage>

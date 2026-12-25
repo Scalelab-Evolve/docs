@@ -1,0 +1,36 @@
+---
+title: "拨动开关"
+description: "按下跷板开关的一端，使开关转到目标位置。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.turn_switch` | `aloha-agilex` | `newton_mjwarp` | 1020 |
+
+## 场景与操作
+
+跷板开关装在桌面的木质底座上。每次重置后，先确认开关的位置和朝向。合拢夹爪，用指尖沿跷板的转动方向按压，再撤回。
+
+## 成功条件
+
+开关关节从下限起转过的角度达到总行程的 **80%**，即 `qpos ≥ q_min + 0.8 × (q_max − q_min)`。
+
+若指尖已碰到开关，状态仍为 `turning`，请检查按压方向和关节行程。
+
+判定实现　`task/tabletop/turn_switch.py` → `_switch_turned`
+
+## 运行任务
+
+示例固定使用[首个任务的背景](/zh/docs/roboevolve/assets#interiorgs)。准备好全部背景后，可以省略 `--scene-id` 以使用任务的场景池。
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444
+```

@@ -1,0 +1,60 @@
+---
+title: "渲染器与相机"
+description: "选择渲染器，在相同的初始场景下比较画面，并配置相机分辨率和第三视角。"
+---
+
+## 选择渲染器
+
+采集和评测时，`--renderer` 选择生成相机图像的渲染器，`--physics` 选择[物理后端](/zh/docs/roboevolve/physics)。在 NVIDIA RTX 主机上，[操作任务集](/zh/docs/roboevolve/tasks)默认使用 Isaac RTX。无窗口运行时，相机仍能采集图像。
+
+| 渲染器 | `--renderer` | 用法 |
+| --- | --- | --- |
+| Isaac RTX | `isaac_rtx` | 在 Isaac Sim 进程内渲染，适用于十项任务。 |
+| OVRTX | `ovrtx` | 通过独立进程渲染。默认启用两个渲染引擎，交替处理相机帧。 |
+| MuJoCo OpenGL | `mujoco` | 用 OpenGL 绘制刚体和铰接物体，例如开关和笔记本。 |
+| LambdaSim | `lambdasim` | 配合 `--physics lambdasim` 原生渲染。NVIDIA 主机需要可用的 Vulkan 环境。 |
+
+LambdaSim 物理后端在 MUSA 设备上默认使用原生渲染器。引擎还注册了 Newton Warp 相机（`newton`），LambdaSim 物理后端不支持该相机。各后端运行库见[安装依赖](/zh/docs/roboevolve/dependencies)。
+
+## 比较同一场景的渲染结果
+
+从[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)开始，固定[场景背景](/zh/docs/roboevolve/assets#interiorgs)、物理后端、种子和回合编号。先采集一个环境的 Isaac RTX 图像。
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch \
+  --scene-id 0637_841444 --num-envs 1 --seed 42 --set 'episode_ids=[1]' \
+  --physics newton_mjwarp --renderer isaac_rtx \
+  --trajectory-dir runs/switch-rtx
+```
+
+再次运行时，按下表替换 `--renderer isaac_rtx` 和输出目录，其余参数保持不变。OVRTX 示例关闭流水线，用单个引擎逐帧渲染。
+
+| 渲染参数 | `--trajectory-dir` |
+| --- | --- |
+| `--renderer ovrtx` `--set render.engines=1` `--set render.pipeline=false` | `runs/switch-ovrtx` |
+| `--renderer mujoco` | `runs/switch-mujoco` |
+
+先核对首帧的背景、物体型号、初始位姿和相机视野，再比较材质、阴影与反光。独立运行的专家轨迹可能在接触后产生差异。要复现已有采集的场景，请按[并行采集与布局复现](/zh/docs/roboevolve/collect-batch)使用对应世界的场景编号、种子和回合编号。
+
+项目网站中标注「轨迹回放」的片段使用任务默认物理后端记录动作，再由 LambdaSim 逐帧渲染。要用 LambdaSim 同时求解和渲染，可在[倒饮料](/zh/docs/roboevolve/aloha/pour_drink)的采集命令中加入 `--physics lambdasim --renderer lambdasim`。
+
+## 场景与光照
+
+- **USD 前景** 提供机器人和物体的几何、材质、碰撞形状与关节约束。
+- **3DGS 背景** 根据相机位姿生成背景图像，再与前景合成。背景中的物体不会自动参与碰撞。使用室内场景前，请先[恢复 InteriorGS 点云](/zh/docs/roboevolve/assets#interiorgs)。
+- **HDR 光照** 通过环境贴图影响物体表面的亮度、反射与阴影。
+
+## 分辨率与视角
+
+ALOHA 默认采集头部和左右腕三路 RGB。按需将以下参数追加到采集或评测命令中。
+
+| 设置 | 参数 |
+| --- | --- |
+| 默认分辨率 320 × 240 | `--camera-mode collect` |
+| 预览分辨率 640 × 480 | `--camera-mode preview` |
+| 自定义宽度和高度 | `--set sensor.camera.width=640` `--set sensor.camera.height=480` |
+| 增加第三视角 | `--set sensor.camera.third_view.enabled=true` |
+
+`--camera-mode preview` 只调整分辨率。要录制[四视角视频](/zh/docs/roboevolve/replay)，还需启用第三视角和视频导出。默认 [XPolicyLab 输入](/zh/docs/roboevolve/actions)仍使用头部和左右腕相机。更改分辨率后，请确认策略预处理支持新的尺寸。
+
+需要交互查看场景时，在[启动场景](/zh/docs/roboevolve/run-scene)的命令中加入 `--set headless=false --visualizer kit` 打开 Kit 窗口。

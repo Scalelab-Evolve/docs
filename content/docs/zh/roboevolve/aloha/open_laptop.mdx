@@ -1,0 +1,36 @@
+---
+title: "打开笔记本"
+description: "抬起笔记本电脑的屏幕，保持底座平放在桌上，等待屏幕稳定。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.open_laptop` | `aloha-agilex` | `newton_mjwarp` | 3540 |
+
+## 场景与操作
+
+笔记本电脑放在桌上，屏幕初始开角为 30°。专家沿屏幕边缘将其抬至约 108°，再松开夹爪，等待屏幕停止晃动。
+
+## 成功条件
+
+- **屏幕**开角至少为 90°，铰链角速度的绝对值小于 0.05 rad/s。
+- **机身**与桌面的法向夹角不超过 10°。
+- **底座**默认固定，参考点与桌面的高度差须小于 1 cm。若允许机身移动，则检查底座是否接触桌面。
+
+进入 `settling` 表示屏幕已达到过 90°。若屏幕回落到阈值以下，仍需重新抬起。
+
+判定实现　`task/tabletop/open_laptop.py` → `_lid_settled`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.open_laptop
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.open_laptop
+```

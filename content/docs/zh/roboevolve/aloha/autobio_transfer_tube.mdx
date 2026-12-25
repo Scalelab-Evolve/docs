@@ -1,0 +1,34 @@
+---
+title: "移取试管"
+description: "按指令用左臂或右臂从侧面试管架取出试管，插入中间试管架的空孔并松手。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `autobio.transfer_tube` | `aloha-agilex` | `mujoco-autobio` | 900 |
+
+## 场景与操作
+
+目标架位于实验台中央，源架可能在左侧或右侧。重置后按[当前指令](/zh/docs/roboevolve/configuration)使用源架一侧的机械臂。竖直提起试管，对准中间架的任意空孔，插到底再松开夹爪。
+
+## 成功条件
+
+- **管尖**和**管轴与架面的交点**须对准同一个孔。两处相对孔中心的水平偏差在每个轴上均不超过 1.23 mm。
+- **管尖深度**误差不超过 2 mm，管轴相对目标架竖直方向的倾角不超过 2°。
+- 源架一侧**夹爪**的实测归一化开度大于 0.8。
+
+判定实现　`task/autobio/transfer_tube.py` → `_tube_transferred`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task autobio.transfer_tube
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task autobio.transfer_tube
+```

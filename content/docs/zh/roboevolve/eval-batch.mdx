@@ -1,0 +1,51 @@
+---
+title: "并行与多任务评测"
+description: "接入批量策略，在四个环境中重复评测，并为不同任务保存独立报告。"
+---
+
+## 在一个场景中运行四个环境
+
+自动选景需要先[补齐 InteriorGS 点云](/zh/docs/roboevolve/assets#interiorgs)。启动支持批量推理的策略服务。以下示例采用 [15 Hz 动作格式](/zh/docs/roboevolve/actions)，每侧夹爪返回两个目标值。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch \
+  --eval-config config/script/eval/roboevolve-v0.2.0/15hz.yml \
+  --num-envs 4 --num-scenes 1 --episodes 2 --no-eval-video --report batch.json
+```
+
+| 参数 | 本次运行 |
+| --- | --- |
+| `--num-envs 4` | 启动四个环境。环境总数大于一时自动启用批量接口 |
+| `--num-scenes 1` | 四个环境共用一个场景。改为 `2` 且有两个可用背景时，依次运行两个世界，每个世界两个环境 |
+| `--episodes 2` | 每个世界运行两轮，轮间重置。布局和指令可能变化 |
+
+本例的 `batch.json` 包含两条记录，每条记录有四个环境，共八次试验。多场景评测还会在 `worlds/<场景 ID>/` 写入分报告。统计[成功率](/zh/docs/roboevolve/reports)时只读取主报告。
+
+## 接入批量策略
+
+每轮开始时，`reset()` 清空策略历史。`update_obs_batch(rows)` 按 `env_idx` 更新各环境的状态。`get_action_batch(env_ids)` 按传入的活跃环境编号顺序，为每个环境返回一段非空动作序列。
+
+在 [XPolicyLab 示例](/zh/docs/roboevolve/xpolicylab)的 `Hold` 类中加入以下两个方法并重启服务。使用上面的拨动开关命令，追加 `--max-steps 2` 即可快速验证批量通信。
+
+```python
+def update_obs_batch(self, rows):
+    self.rows = {row["env_idx"]: row["state"] for row in rows}
+
+def get_action_batch(self, env_ids):
+    return [[self.rows[i]] for i in env_ids]
+```
+
+环境结束后会退出活跃列表，返回动作时请按 `env_ids` 顺序取值。`env_idx` 只在当前世界中标识环境。显式指定 `--policy_name ACT` 时仅支持单环境评测。
+
+## 依次运行多个任务
+
+每次启动只运行一个任务。下例切回默认单环境 ACT 配置，要求同一服务支持这三个任务。
+
+```bash
+for task in tabletop.turn_switch tabletop.open_laptop tabletop.open_microwave; do
+  bash script/launch/eval_policy.sh --task "$task" \
+    --no-eval-video --report "runs/$task/eval.json" || break
+done
+```
+
+对比 SFT 与 RL 时，为每个策略使用独立的报告目录，保持场景、种子、动作频率与控制步预算一致。

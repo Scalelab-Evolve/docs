@@ -1,0 +1,54 @@
+---
+title: "观测与动作"
+description: "按训练时的夹爪维度和动作频率选择配置，核对策略输入与输出。"
+---
+
+## 选择评测配置
+
+表中的路径相对于 `config/script/eval/`。启动时从仓库根目录给出完整路径，例如 `--eval-config config/script/eval/roboevolve-v0.2.0/15hz.yml`。
+
+| 配置 | `evaluation_id` | 单侧夹爪维度 | 单次目标上限 |
+| --- | --- | ---: | ---: |
+| `roboevolve-v0.2.0.yml` | `evolve-act` | 1 | 1 |
+| `roboevolve-v0.2.0/base.yml` | `evolve` | 2 | 8 |
+| `roboevolve-v0.2.0/15hz.yml` | `evolve` | 2 | 15 |
+
+单次目标上限指每次推理后最多执行的目标数。默认 ACT 接口只读取每侧第一根手指的位置，再将策略返回的单个目标复制到两根手指。其余两种配置分别传递两根手指的位置。可对照 [HDF5 关节顺序](/zh/docs/roboevolve/dataset)检查训练数据。
+
+## 单环境观测
+
+每条观测都包含任务指令 `obs["instruction"]` 和当前世界中的环境编号 `obs["env_idx"]`。图像和状态为 NumPy 数组，下表列出单个环境的形状。
+
+| 字段 | 形状 | 含义 |
+| --- | --- | --- |
+| `obs["vision"][camera]["color"]` | `(H, W, 3)` | RGB 图像，`uint8` |
+| `obs["state"]["left_arm_joint_state"]`、`right_arm_joint_state` | 各 `(6,)` | 关节角，弧度 |
+| `obs["state"]["left_ee_joint_state"]`、`right_ee_joint_state` | 各 `(1,)` 或 `(2,)` | 手指关节位置，米 |
+| `obs["state"]["chassis_pose"]` | `(7,)` | 移动任务的底盘位置和 `xyzw` 四元数，采用环境坐标系 |
+| `obs["state"]["chassis_velocity"]` | `(6,)` | 移动任务的三维线速度和三维角速度 |
+
+`camera` 分别为 `cam_head`、`cam_left` 和 `cam_right`。拨动开关任务默认图像为 `(240, 320, 3)`。调整[相机分辨率](/zh/docs/roboevolve/rendering)会改变策略输入尺寸，启用录像的第三视角不会增加策略输入。
+
+## 返回动作序列
+
+每个环境返回非空序列，每一步是一个扁平字典。固定式本体使用表中的四个 `*_joint_state` 字段，目标为关节绝对位置。每个值都是一维数组或列表。ACT 的单维夹爪也要写成 `[0.02]`。
+
+**移动本体。** 在四个关节字段之外，增加 `chassis_velocity`，依次给出前进速度（米/秒）和偏航角速度（弧度/秒）。不要回传 `chassis_pose` 或六维速度观测。将[保持策略](/zh/docs/roboevolve/xpolicylab)中的 `get_action` 替换为下列方法，即可保持关节目标并停车。
+
+```python
+def get_action(self):
+    action = {k: v for k, v in self.state.items() if k.endswith("_joint_state")}
+    action["chassis_velocity"] = [0.0, 0.0]
+    return [action]
+```
+
+## 推理频率与控制步
+
+评测器取配置的目标数上限和所有活跃环境中最短的返回序列长度两者的最小值。执行后重新读取观测并推理，剩余目标丢弃。`--max-steps` 按控制步计数，包含移动导航。
+
+- **默认配置和 `base.yml`。** 每个目标执行一个控制步。
+- **`15hz.yml`。** 关节目标按控制频率线性插值，底盘速度在目标间保持。当控制频率为 60 Hz 时，15 个目标对应 60 个控制步。环境提前结束或预算耗尽时停止执行。
+
+夹爪默认使用连续目标。15 Hz 配置会在插值前将低于 15% 或高于 85% 的开度分别设为全闭或全开。另可启用 `--binary-gripper`，使每个控制步的归一化开度大于 0.5 时全开，否则全闭。
+
+[单任务评测](/zh/docs/roboevolve/evaluation) · [并行评测](/zh/docs/roboevolve/eval-batch)

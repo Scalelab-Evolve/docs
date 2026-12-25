@@ -1,0 +1,44 @@
+---
+title: "Skills and motion planning"
+description: "Read tool poses, call arm and base skills in a task session and select a planner for expert collection."
+---
+
+## Call a skill in a task
+
+The expert programs in the [manipulation task suite](/en/docs/roboevolve/tasks) use `skill` for arm control. This module also loads `perception` and `tool.planner`. In the task’s `run_episode(self, session)` method, start by reading the current pose of the left arm’s tool center point (TCP).
+
+```python
+skill = session.tools("skill", robot="robot", arm="left")
+tcp_pose = skill.get_tcp_pose()
+```
+
+`get_tcp_pose()` reads the pose without moving the robot. It returns a tensor of shape `[N, 7]`, where `N` is the number of selected environments. Calling `skill.move_to_pose(target_pose=target)` requests a plan and executes the motion.
+
+| Operation | Tool | Input |
+| --- | --- | --- |
+| Move an arm | `skill.move_to_pose` | Desired `target_pose` |
+| Pick and place | `skill.pick`, `skill.place` | Object and placement pose |
+| Move both arms | `skill.move_both_to_pose` | `left_target_pose` and `right_target_pose` |
+| Drive the base | `navigation.move_to_pose`, `navigation.move_by_displacement` | Target pose or relative displacement |
+
+[Mobile bottle disposal](/en/docs/roboevolve/aloha/put_bottles_dustbin_mobile) also loads `skill.navigation`. The expert uses `session.tools("navigation", robot="robot")` to align the base with the midpoint between the bottles. Each arm then picks up one bottle. See `task/mobile/put_bottles_dustbin_mobile.py` for the full example.
+
+## Select an arm planner
+
+`planner.plan` routes each planning request by robot and control group. Keep the task defaults for your first [expert collection](/en/docs/roboevolve/collect). To change planners, check that the robot’s control group supports the planner and append the corresponding option to the collection command.
+
+| Planner | Option | Runtime |
+| --- | --- | --- |
+| [cuRobo](/en/docs/roboevolve/dependencies#curobo) | `--planner-backend curobo_v2` | Used by the manipulation task examples. |
+| [Pink](/en/docs/roboevolve/dependencies#pink) | `--planner-backend pink` | Requires a separate Pink environment and robot configuration. |
+
+Planner configurations live in `config/plugin/tool/planner/`. If the planner runs in a separate environment, point `--planner-python` to that environment’s Python executable.
+
+## Cloth and fluid skills
+
+Both groups load with `skill` and compute grasp points and motion targets. The [physics solvers](/en/docs/roboevolve/physics) update cloth deformation and fluid motion as the robot interacts with the scene.
+
+- [Fold a shirt](/en/docs/roboevolve/aloha/fold_cloth) uses particles on the sleeves and hem to select grasp points. The expert calls `skill.grasp_cloth`, moves the grasped region with `skill.move_cloth` and releases it with `skill.release_cloth`.
+- [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) calls `skill.get_pour_pose` to compute targets from the bottle mouth, cup rim and tilt angle. The expert tilts the bottle to 75° to align it with the cup, then to 125° to pour. It calls `skill.move_to_pose` for each motion.
+
+To add a skill, see [Write a plugin](/en/docs/roboevolve/plugin-tools) and the registration functions in `plugin/skill/common.py`.

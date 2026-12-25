@@ -1,0 +1,142 @@
+---
+title: 按需安装依赖
+description: 根据任务、物理后端和渲染器选择组件。已有可用环境时跳过对应步骤。
+---
+
+在 RoboEvolve 根目录运行。下表按[操作任务集](/zh/docs/roboevolve/tasks)的默认配置列出依赖。
+
+| 运行内容 | 需要的组件 |
+| --- | --- |
+| 桌面或移动任务 | [Newton MJWarp](#newton)、[3DGS 背景](#gsplat) |
+| AutoBio 试管任务 | [MuJoCo AutoBio](#autobio)、[3DGS 背景](#gsplat) |
+| 叠衣服、倒饮料 | [LambdaSim](#lambdasim)、[3DGS 背景](#gsplat) |
+| 专家采集 | 在任务依赖的基础上准备 [cuRobo](#curobo) |
+| 策略评测 | 在任务依赖的基础上接入 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) |
+
+**第一次运行拨动开关**时，依次安装 [Newton MJWarp](#newton)、[cuRobo](#curobo) 和 [gsplat](#gsplat)，再[下载资产](/zh/docs/roboevolve/assets)。
+
+## 物理后端
+
+### Newton MJWarp [#newton]
+
+若要运行[并行采集](/zh/docs/roboevolve/collect-batch)，请先检查 [Isaac Lab 的混合布局支持](#mixed-layouts)。更新 Isaac Lab 补丁后，重新执行下方网格安装脚本。
+
+先安装 Newton 和 AutoBio 共用的指定版本依赖。两个后端只需执行一次。
+
+```bash
+deps=roboevolve/engine/physics/mujoco_autobio/dependencies
+python -m pip install --no-deps --require-hashes \
+  --target .cache/mujoco-autobio/packages -r "$deps/requirements.txt"
+```
+
+把 `ISAACLAB_ROOT` 设为当前环境使用的 Isaac Lab 源码根目录。网格运行环境安装脚本需要系统命令 `patch`。
+
+```bash
+python roboevolve/engine/physics/newton/mesh_runtime/install.py \
+  --isaaclab "$ISAACLAB_ROOT"
+```
+
+### MuJoCo AutoBio [#autobio]
+
+安装上面的共用依赖。直接运行 AutoBio 或实验室任务时，在当前终端设置包路径。
+
+```bash
+export PYTHONPATH="$PWD/.cache/mujoco-autobio/packages${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+### LambdaSim [#lambdasim]
+
+在已激活的 Python 3.12 仿真环境中运行安装脚本。脚本从摩尔线程的软件源下载 LambdaSim 1.0.0、Ektro 等预编译包，并安装 MuJoCo 3.10.0 和 OpenEXR。
+
+```bash
+bash roboevolve/engine/physics/lambdasim/setup-lambdasim.sh
+```
+
+依赖保存在 `.cache/lambdasim/site`。默认使用此后端的任务有[倒饮料](/zh/docs/roboevolve/aloha/pour_drink)和[叠衣服](/zh/docs/roboevolve/aloha/fold_cloth)。接口与版本说明见[摩尔线程文档](https://docs.mthreads.com/)和 [MT-LambdaSim](https://github.com/MooreThreads/MT-LambdaSim)。
+
+## 规划器
+
+### cuRobo [#curobo]
+
+使用 Conda 时，激活仿真环境后运行以下命令，脚本会创建独立的规划器环境。
+
+```bash
+export ISAAC61_CONDA_SH="$(conda info --base)/etc/profile.d/conda.sh"
+export ISAAC61_ENV="$CONDA_PREFIX"
+bash plugin/tool/planner/curobo_planner/scripts/bootstrap_venv.sh
+export PLANNER_PYTHON="$PWD/plugin/tool/planner/curobo_planner/.venv/bin/python"
+```
+
+每次启动采集前，在当前终端设置 `PLANNER_PYTHON`。已有兼容环境时，可用 `--planner-python` 指定规划器的 Python 解释器。
+
+### Pink
+
+选择 [Pink 规划器](/zh/docs/roboevolve/skills)时单独安装。
+
+```bash
+python -m venv .cache/pink
+.cache/pink/bin/python -m pip install \
+  -r plugin/tool/planner/pink_planner/requirements.txt
+```
+
+运行时同时指定 `--planner-backend pink --planner-python "$PWD/.cache/pink/bin/python"`。
+
+## 渲染
+
+### 3DGS 背景 [#gsplat]
+
+若已有兼容的 gsplat 环境，将 `CAMERA_MIX_3DGS_PYTHON` 指向其 Python 解释器。也可通过 Conda 创建独立环境。
+
+```bash
+conda env create -f roboevolve/scene/sensor/sensors/utils/environment.yml
+export CAMERA_MIX_3DGS_PYTHON="$(conda run -n evolve-gsplat which python)"
+```
+
+### OVRTX
+
+操作任务集默认使用 Isaac RTX。需要独立渲染进程时安装 OVRTX。
+
+```bash
+uv pip install --python "$(command -v python)" \
+  --target .cache/ovdeps --group ovrtx --only-binary :all:
+```
+
+如遇 USD 26.11 报错 `Duplicate schema identifiers`，检查渲染进程的 USD 版本和插件路径。也可以切换到 [Isaac RTX](/zh/docs/roboevolve/rendering)。
+
+## RoboRSIBench [#roborsibench]
+
+运行 Playground 和 Exam 时，取回主仓指定的子模块版本。
+
+```bash
+git submodule update --init -- plugin/RoboRSIBench
+python -m pip install -e ./plugin/RoboRSIBench
+```
+
+[运行基准评测](/zh/docs/roborsibench/quickstart)
+
+## 并行场景与 Isaac Lab 补丁 [#mixed-layouts]
+
+同一世界可以使用不同的桌面或物体网格。若出现 `Mixed collision assets`，检查 Newton 网格运行库是否已安装到当前仓库，并确认求解器支持各环境独立的碰撞几何。以下命令会修改 Isaac Lab 源码。使用与当前环境匹配的独立副本，先检查兼容性。
+
+**混合布局。** 如果 Isaac Lab 提示缺少显式世界支持，先检查源码版本是否与仓库中的克隆器补丁兼容。仅当版本匹配且缺少 `SUPPORTS_EXPLICIT_WORLD_STRATEGY` 时，将 `ISAACLAB_ROOT` 设为 Isaac Lab 源码目录并应用一次补丁。
+
+```bash
+file="$PWD/script/patches/isaaclab-explicit-worlds.patch"
+git -C "$ISAACLAB_ROOT" apply --check "$file" &&
+git -C "$ISAACLAB_ROOT" apply "$file"
+```
+
+**相机和场景路径。**
+
+先确认运行时使用的 Isaac Lab 源目录。下列补丁涵盖 USD 直接查找、相机行序、刚体与相机路径解析以及 Newton 异构形状。相机资源路径补丁依赖相机行序补丁。先检查版本是否兼容，已应用或检查失败时请跳过相应补丁。应用后重启 Kit。
+
+```bash
+sdk="${ISAACLAB_ROOT:-$PWD/.cache/IsaacLab}"
+for patch in \
+  isaaclab-direct-prim-lookup isaaclab-camera-row-order \
+  isaaclab-camera-resource-paths isaaclab-physx-resource-paths \
+  isaaclab-newton-heterogeneous-shapes isaaclab-newton-frame-paths; do
+  file="$PWD/script/patches/$patch.patch"
+  git -C "$sdk" apply --check "$file" && git -C "$sdk" apply "$file"
+done
+```

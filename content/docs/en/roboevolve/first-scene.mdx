@@ -1,47 +1,23 @@
 ---
-title: Run a first scene
-description: Run three steps in supermarket A1, inspect the report and switch to the kitchen or lab.
+title: Benchmark scene example
+description: Load the RoboRSIBench supermarket A1 scene in RoboEvolve.
 ---
 
-Follow [Install RoboEvolve](/en/docs/roboevolve/install) first. Run these commands from the RoboEvolve root. You can run this example without a policy or model account.
-
-## Launch supermarket A1
-
-The first launch can take several minutes while shaders compile. This command creates a fresh session directory with dataset recording disabled.
+After installing the [shared assets](/en/docs/roboevolve/assets#modelscope), run this command from the repository root. It loads the supermarket drink retrieval scene using [Isaac RTX](/en/docs/roboevolve/rendering), keeps the robot idle and skips trajectory recording.
 
 ```bash
-mkdir -p runs
-out=$(mktemp -d "$PWD/runs/scene.XXXXXX")
-bash script/launch/roboevolve-python.sh -m script.collect_data \
-  --task supermarket.A_get_drink --seed 2234 --num-envs 1 --headless \
-  --dataset hdf5 --set data.enabled=false --set render.engines=1 \
-  --session-options '{"steps":3}' --trajectory-dir "$out" --report "$out/report.json"
-python - "$out/report.json" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    r = json.load(f)
-print(r["session_completed"], r["task_success"], r["checks"][r["task"]]["metadata"]["scores"])
-PY
+bash script/launch/collect.sh --task supermarket.A_get_drink \
+  --set render.backend=isaac_rtx --set data.enabled=false
 ```
 
-The reference run printed `True False [10.0]`. Read the values in order.
+Use `--set render.backend=isaac_rtx` here to override OVRTX in the supermarket configuration. The command loads the scene and waits for a few steps. To check the benchmark entry point, run the [RoboRSIBench preflight](/en/docs/roborsibench/install).
 
-| Field | Meaning |
-| --- | --- |
-| `session_completed` | The simulator finished the session and produced a report. |
-| `task_success` | The robot satisfied the task's completion criteria. An idle robot is expected to fail. |
-| `checks[task].metadata.scores` | One progress score per environment. Partial credit is possible. |
+Use the full task ID in the simulator. Benchmark runs use a scene profile and a short task code. The same code can identify a different task in another scene.
 
-Open `$out/report.json` for the current state and layout IDs. To reproduce a scene, keep the task ID, seed and asset revision fixed. Repeat the entire block for a fresh output directory.
-
-## Try another scene
-
-Change `--task` in the example. Use the full ID with the simulator and the short key with the corresponding RoboRSIBench configuration.
-
-| Scene | Simulator task ID | Benchmark selection |
+| Scene | Task ID | Benchmark profile and code |
 | --- | --- | --- |
-| Supermarket | `supermarket.A_get_drink` | `supermarket.yml` · `A1` |
-| Kitchen | `kitchen.A_place_ingredient` | `kitchen.yml` · `A1` |
-| Laboratory | `lab.A_pick_designated_tube` | `lab.yml` · `A1` |
+| Supermarket | `supermarket.A_get_drink` | `supermarket.yml` · A1 |
+| Kitchen | `kitchen.A_place_ingredient` | `kitchen.yml` · A1 |
+| Laboratory | `lab.A_pick_designated_tube` | `lab.yml` · A1 |
 
-[Browse all tasks](/en/docs/roborsibench/tasks) · [Connect to RoboRSIBench](/en/docs/roborsibench/quickstart)
+[Full benchmark task table](/en/docs/roborsibench/tasks) · [Run a benchmark evaluation](/en/docs/roborsibench/quickstart)
