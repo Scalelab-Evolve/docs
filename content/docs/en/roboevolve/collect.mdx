@@ -1,0 +1,43 @@
+---
+title: "Collect expert trajectories"
+description: "Run the built-in switch expert, check the task outcome and locate the recorded episode."
+---
+
+Each task in the [Manipulation Suite](/en/docs/roboevolve/tasks) includes a scripted expert. After [installation](/en/docs/roboevolve/install) and [switch scene setup](/en/docs/roboevolve/assets#interiorgs), run the expert from the RoboEvolve repository root. No policy server is required.
+
+## Collect one episode
+
+If you ran [your first task](/en/docs/roboevolve/first-task), inspect the files in `runs/switch` directly. For each new run, set `out` to a fresh directory.
+
+```bash
+out=runs/switch
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+The default run starts one headless environment. As the expert acts, the recorder captures images from the head and both wrists alongside measured joint positions and controller targets.
+
+## Check the result
+
+Open `$out/report.json` first. Check `session_completed` to see whether the session finished and `task_success` to see whether the robot met the [task goal](/en/docs/roboevolve/aloha/turn_switch). The `episodes` array lists individual outcomes.
+
+| Path relative to `$out` | Use |
+| --- | --- |
+| `datasets/frames/data/episode0.hdf5` | Read the [first episode](/en/docs/roboevolve/dataset) |
+| `datasets/frames/metadata.json` | Look up episode filenames, frame counts, outcomes and data fields |
+| `metadata.json` | Check session and export status. A finished HDF5 export sets `exports.frames.status` to `completed` |
+| `configs/runtime.yml`, `configs/worlds/*.yml` | Inspect the runtime and per-world configurations |
+| `logs/collect.log` | Diagnose startup, simulation and recording errors |
+
+## Common options
+
+| Option | Purpose |
+| --- | --- |
+| `--task` | Select a [task ID](/en/docs/roboevolve/tasks) to load the robot, expert and solver settings |
+| `--seed` | Set the launch seed. Defaults vary by task |
+| `--num-envs`, `--num-scenes` | Set the total environment count and maximum number of backgrounds. See [parallel collection](/en/docs/roboevolve/collect-batch) |
+| `--trajectory-dir` | Choose the trajectory directory and enable recording |
+| `--report` | Write an additional JSON report with task checks and the final state |
+| `--dataset` | Defaults to `hdf5`. Select `lerobo` after installing the [LeRobot writer](/en/docs/roboevolve/dataset#lerobot) |
+
+[Record a four-view video](/en/docs/roboevolve/replay)

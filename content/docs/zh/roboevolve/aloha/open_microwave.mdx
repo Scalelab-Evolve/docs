@@ -1,0 +1,32 @@
+---
+title: "打开微波炉"
+description: "找到微波炉把手，沿门铰链的转动方向拉开炉门。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.open_microwave` | `aloha-agilex` | `newton_mjwarp` | 3540 |
+
+## 场景与操作
+
+微波炉固定在桌面上，炉门初始关闭。先观察铰链和把手的位置，再抓住把手沿圆弧向外拉。专家将门拉到总行程的 58%，为松手后的回弹留出余量。
+
+## 成功条件
+
+炉门开角至少达到铰链总行程的 **47%**。闭合位置对应 0°，不同型号的开门方向可能相反，判定取关节角度的绝对值。
+
+判定实现　`task/tabletop/open_microwave.py` → `_door_opened`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.open_microwave
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.open_microwave
+```

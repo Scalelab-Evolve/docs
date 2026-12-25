@@ -1,0 +1,36 @@
+---
+title: "Pour a drink"
+description: "Pour the drink into the cup and return the bottle upright near its starting position."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.pour_drink` | `aloha-agilex` | `lambdasim` | 1800 |
+
+## Scene and actions
+
+An open bottle and a cup sit on the table. Align the bottle mouth with the cup, tilt the bottle to pour, then set it upright near its starting point. The default fluid solver is [LambdaSim](/en/docs/roboevolve/physics) `lambdasim_df_sph`.
+
+## Success criteria
+
+- The **cup** contains at least 150 mL. Only particles inside the cup and outside the bottle count. All particle coordinates must be finite.
+- The **bottle reference point** is within 16 cm horizontally of its initial position. The bottom of the bottle is within 2 cm of tabletop height.
+- The dot product of the **bottle axis** and the table normal is at least 0.85.
+
+Evaluation enables `stop_on_topple` by default. Six consecutive checks detecting a toppled bottle near the table end the episode early with `bottle_toppled`.
+
+Check implementation · `task/tabletop/pour_drink.py` → `_poured`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.pour_drink
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.pour_drink
+```

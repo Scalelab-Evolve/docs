@@ -1,0 +1,44 @@
+---
+title: "操作技能与运动规划"
+description: "在任务会话中读取末端位姿，调用双臂和底盘技能，为专家采集选择规划器。"
+---
+
+## 在任务中调用技能
+
+[操作任务集](/zh/docs/roboevolve/tasks)中的专家程序用 `skill` 模块控制机械臂。加载该模块时会一并加载 `perception` 和 `tool.planner`。在任务的 `run_episode(self, session)` 中，可以先读取左臂工具中心点（TCP）的当前位姿。
+
+```python
+skill = session.tools("skill", robot="robot", arm="left")
+tcp_pose = skill.get_tcp_pose()
+```
+
+`get_tcp_pose()` 只读取位姿，返回形状为 `[N, 7]` 的张量，`N` 为本次选中的环境数。调用 `skill.move_to_pose(target_pose=target)` 时，技能才会请求规划并执行运动。
+
+| 操作 | 工具 | 输入 |
+| --- | --- | --- |
+| 移动末端 | `skill.move_to_pose` | 目标位姿 `target_pose` |
+| 抓取与放置 | `skill.pick`、`skill.place` | 目标物体、放置位姿 |
+| 双臂协作 | `skill.move_both_to_pose` | `left_target_pose` 和 `right_target_pose` |
+| 移动底盘 | `navigation.move_to_pose`、`navigation.move_by_displacement` | 目标位姿或相对位移 |
+
+[双瓶投放](/zh/docs/roboevolve/aloha/put_bottles_dustbin_mobile)还加载 `skill.navigation`。任务先用 `session.tools("navigation", robot="robot")` 调用底盘导航，对准两瓶中点，再由双臂各抓一瓶。完整示例见 `task/mobile/put_bottles_dustbin_mobile.py`。
+
+## 选择机械臂规划器
+
+`planner.plan` 根据机器人和控制组转发规划请求。首次[采集专家示范](/zh/docs/roboevolve/collect)时建议保留任务默认配置。若要切换规划器，请先确认当前控制组支持该规划器，再将对应参数追加到采集命令。
+
+| 规划器 | 参数 | 运行环境 |
+| --- | --- | --- |
+| [cuRobo](/zh/docs/roboevolve/dependencies#curobo) | `--planner-backend curobo_v2` | 操作任务集的专家采集示例使用此环境。 |
+| [Pink](/zh/docs/roboevolve/dependencies#pink) | `--planner-backend pink` | 需要单独的 Pink 环境和对应的机器人配置。 |
+
+规划器配置位于 `config/plugin/tool/planner/`。如果规划器安装在独立环境中，可以用 `--planner-python` 指定该环境的 Python 解释器。
+
+## 布料与流体技能
+
+这两组技能随 `skill` 加载，负责计算抓取位置和运动目标。[物理求解器](/zh/docs/roboevolve/physics)根据接触和运动更新布料形变与液体流动。
+
+- [叠衣服](/zh/docs/roboevolve/aloha/fold_cloth)根据衣袖和下摆的粒子位置确定抓取点。`skill.grasp_cloth` 建立抓取，`skill.move_cloth` 移动抓取区域，`skill.release_cloth` 释放衣物。
+- [倒饮料](/zh/docs/roboevolve/aloha/pour_drink)使用 `skill.get_pour_pose` 根据瓶口、杯口和倾角计算目标位姿。专家先将瓶子倾斜至 75° 对齐杯口，再倾斜至 125° 倒出饮料，两次运动都由 `skill.move_to_pose` 执行。
+
+新增技能时，请参阅[编写插件](/zh/docs/roboevolve/plugin-tools)和 `plugin/skill/common.py` 中的注册函数。

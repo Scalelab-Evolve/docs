@@ -1,0 +1,49 @@
+---
+title: "Video and replay"
+description: "Record a four-view video or export a single camera from an existing HDF5 episode."
+---
+
+## Record a four-view video
+
+[Expert collection](/en/docs/roboevolve/collect) stores images in HDF5 by default. Prepare the [switch scene point cloud](/en/docs/roboevolve/assets#interiorgs), then enable the third-person camera and video export to record a four-view MP4 alongside the trajectory.
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir runs/switch-video \
+  --set sensor.camera.third_view.enabled=true \
+  --set data.datasets.frames.options.video=true
+```
+
+Open `runs/switch-video/datasets/frames/video/episode0.mp4`. Each episode produces one tiled video.
+
+| Row | Left | Right |
+| --- | --- | --- |
+| Top | Head | Left wrist |
+| Bottom | Right wrist | Third person |
+
+The default 320 × 240 views produce a 640 × 480 video. Add `--camera-mode preview` to set [each camera](/en/docs/roboevolve/rendering) to 640 × 480 and produce a 1280 × 960 video.
+
+## Export one camera from a recording
+
+Run this example from the repository root. PyAV writes the head camera stream from the switch episode to `head.mp4`. To select another recorded view, substitute its [camera path](/en/docs/roboevolve/dataset).
+
+```python
+import av
+import h5py
+
+path = "runs/switch/datasets/frames/data/episode0.hdf5"
+with h5py.File(path) as src, av.open("head.mp4", "w") as dst:
+    images = src["data/sensor/head_camera/rgb"]
+    stream = dst.add_stream("libx264", rate=10)
+    stream.height, stream.width = images.shape[1:3]
+    stream.pix_fmt = "yuv420p"
+    for rgb in images:
+        dst.mux(stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")))
+    dst.mux(stream.encode())
+```
+
+## Playback and control frequency
+
+The example plays at a fixed 10 frames per second. The expert may record extra samples at action boundaries. Read `index/simulation_time` to measure the duration of a movement.
+
+To execute actions in simulation, send targets through [XPolicyLab](/en/docs/roboevolve/xpolicylab) at the [control rate](/en/docs/roboevolve/actions). The switch task runs at 60 control steps per second. Sending one recorded `target_qpos` per step changes the timing of the motion.

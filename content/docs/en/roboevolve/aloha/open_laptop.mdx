@@ -1,0 +1,36 @@
+---
+title: "Open a laptop"
+description: "Raise the screen and let it settle with the laptop base supported by the table."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.open_laptop` | `aloha-agilex` | `newton_mjwarp` | 3540 |
+
+## Scene and actions
+
+The laptop starts with the lid open at 30°. The expert lifts the lid by its edge to about 108°, releases it and waits for the hinge to settle.
+
+## Success criteria
+
+- The **lid angle** is at least 90° and the absolute hinge speed is below 0.05 rad/s.
+- The angle between the **base and table normals** is at most 10°.
+- With the default **fixed base**, the reference point differs from tabletop height by less than 1 cm. With a movable base, the check requires contact with the table instead.
+
+The `settling` state means the lid has reached 90° at least once. If the lid falls below that angle, lift it again.
+
+Check implementation · `task/tabletop/open_laptop.py` → `_lid_settled`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.open_laptop
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.open_laptop
+```

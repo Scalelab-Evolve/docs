@@ -1,0 +1,84 @@
+---
+title: "评测报告与成功率"
+description: "从逐环境结果计算任务成功率，区分独立评测和训练峰值。"
+---
+
+`--report` 写入一个 JSON 数组。每条记录对应一个世界的一轮评测。`envs` 按环境编号保存单次试验结果。
+
+## 读取报告
+
+[保持策略](/zh/docs/roboevolve/xpolicylab)的 `hold.json` 节选如下。
+
+```json
+[
+  {
+    "status": "completed",
+    "steps": 2,
+    "inference_calls": 2,
+    "envs": {"0": {"status": "truncated", "steps": 2}}
+  }
+]
+```
+
+外层 `completed` 表示本轮评测已结束。环境 `"0"` 用完两个控制步后返回 `truncated`，这次试验计为一次超时，成功率为 0/1。
+
+| 字段 | 含义 |
+| --- | --- |
+| `physics`、`physics_dt`、`decimation` | 物理后端、物理步长、每个控制步的物理步数。后两者相乘得到控制周期（秒） |
+| `steps`、`inference_calls`、`inference_seconds` | 本轮控制步数、推理次数和含通信的推理耗时 |
+| `envs[id].status` | 成功 `success`、失败 `failure`、超时 `truncated` 或异常状态 |
+| `envs[id].steps`、`envs[id].transitions` | 该环境结束时的控制步数和任务状态变化记录 |
+| `envs[id].score` | 可选进度分。成功判定以 `status` 为准 |
+
+<Callout type="warn">
+若环境状态为 `error`，先查看 `reason`。`invalid_camera_pose` 对应异常相机，`nonfinite_state` 或 `nonfinite_action` 对应含非有限值的状态或动作。用 `camera` 或 `field` 定位问题，按原配置补齐异常、中断或缺失的试验后再统计。
+</Callout>
+
+## 计算成功率
+
+每个环境的每个回合计一次试验。**成功率 = 成功次数 ÷（成功次数 + 失败次数 + 超时次数）**。
+
+下例读取[四环境、两轮评测](/zh/docs/roboevolve/eval-batch)生成的主报告，预期有 8 次试验。改变环境数或轮数时，请同步调整预期次数。
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+batches = json.loads(Path("batch.json").read_text())
+states = [env["status"] for b in batches for env in b["envs"].values()]
+if len(states) != 8 or any(b["status"] != "completed" for b in batches):
+    raise SystemExit("Incomplete evaluation")
+if set(states) - {"success", "failure", "truncated"}:
+    raise SystemExit("Resolve evaluation errors first")
+wins = states.count("success")
+print(f"{wins}/{len(states)} = {wins / len(states):.2%}")
+PY
+```
+
+## 对齐场景与回合
+
+对比两个策略时，先核对任务、场景、布局、指令和控制步预算。同一个环境编号在重置后可能对应不同布局。
+
+| 字段 | 用途 |
+| --- | --- |
+| `episode_id` | 标识本轮评测，同一轮的环境共用该编号 |
+| `scene_id`、`seed` | 查询场景及该世界实际使用的种子 |
+| `initial_episode_ids` | 查询构建世界时各环境的布局，用于[复现初始布局](/zh/docs/roboevolve/collect-batch) |
+| `layout_episode_ids` | 查询各环境本轮实际使用的布局 |
+| `envs[id].instruction` | 核对本轮发送给策略的任务指令 |
+
+## 解读排行榜
+
+排行榜比较同一 [π0.5 策略](/zh/docs/roboevolve/rlinf)的监督微调与在线强化学习结果。
+
+| 列 | 统计方式 |
+| --- | --- |
+| SFT | 监督微调后的独立评测成功率 |
+| RL · ODE | 在线强化学习后单独运行 ODE 评测的成功率 |
+| 提升 | RL · ODE 减去 SFT，单位为百分点 |
+| 训练峰值 | 训练期间记录的最高采样成功率，不参与提升计算 |
+
+先计算每项任务的成功率，再对相同任务集合取算术平均。八项平均只使用两组评测都已报告的相同八项任务。十项平均要求该列十项齐全。缺失和待补充的结果均不计为零。
+
+RoboRSIBench 使用独立的[评测协议](/zh/docs/roborsibench/protocols)和[报告格式](/zh/docs/roborsibench/runs)。

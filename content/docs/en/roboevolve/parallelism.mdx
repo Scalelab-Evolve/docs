@@ -1,0 +1,34 @@
+---
+title: "Choose a batch size"
+description: "Use observation throughput and peak GPU memory to size rigid-body, fluid and cloth workloads."
+---
+
+**Check how many environments run at once.** `--num-envs` sets the total allocation. Worlds run sequentially, so set `--num-scenes 1` when measuring single-GPU capacity and check the resulting allocation in the report. See [parallel collection](/en/docs/roboevolve/collect-batch).
+
+## Single-GPU measurements
+
+The following samples use one **RTX 4090 (48 GB)**. Isaac RTX captures images every four control steps. One observation set contains three 320 × 240 RGB images from one environment, one from the head camera and one from each wrist.
+
+| Task | Envs | Sets/s | Peak VRAM (GiB) |
+| --- | ---: | ---: | ---: |
+| [Flip a switch](/en/docs/roboevolve/aloha/turn_switch) | 64 | 104.27 | 29.40 |
+| Flip a switch | 96 | 102.30 | 42.51 |
+| [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) | 16 | 4.25 | 23.08 |
+| Pour a drink | 32 | 6.01 | 33.64 |
+| [Fold a shirt](/en/docs/roboevolve/aloha/fold_cloth) | 32 | 19.21 | 26.25 |
+| Fold a shirt | 64 | 22.91 | 37.47 |
+| Fold a shirt | 72 | 21.85 | 40.53 |
+
+Increasing the switch scene from 64 to 96 environments yields 288 images per batch, with a small drop in sets per second. Choosing 64 environments leaves about 13 GiB more memory for a policy on the same GPU.
+
+## Timing scope
+
+- **The rigid-body switch test** uses Newton MJWarp and a fixed robot pose. After four warm-up batches, measure five rounds of eight batches each. Synchronize the GPU at the start and end of each round and use the median round time to compute throughput.
+- **Fluid and cloth** use LambdaSim with Vulkan for pouring and CUDA for folding. Timing covers complete batches of expert episodes, including failures. Reproducing the folding measurements requires a CUDA-enabled Ektro environment.
+- **Sets per second** counts the observation sets emitted by all environments divided by elapsed wall time. Memory is the sampled peak across the GPU. Since the timing scopes differ, compare batch sizes within each task.
+
+## Measure your workload
+
+1. Start with one environment. Keep the scene, cameras and physics backend fixed as you increase `--num-envs`. Record elapsed time per batch and peak GPU memory.
+2. For [collection](/en/docs/roboevolve/collect), enable the required encoding and disk output and count successful trajectories saved per minute. For [evaluation](/en/docs/roboevolve/eval-batch), connect your model and record total runtime and [inference call time](/en/docs/roboevolve/reports).
+3. When two batch sizes deliver similar throughput, choose the one that leaves more memory for resets, video encoding and inference.

@@ -1,0 +1,72 @@
+---
+title: "HDF5 data format"
+description: "Read images, joints and instructions from an episode and align samples by simulation time."
+---
+
+[Expert collection](/en/docs/roboevolve/collect) writes one HDF5 file per environment per episode by default. In `datasets/frames/metadata.json`, look under `episodes` for filenames and outcomes and under `fields` for the recorded streams and storage types.
+
+## Read an episode
+
+From the repository root, use `h5py` to open the first episode from the switch example.
+
+```python
+import h5py
+
+path = "runs/switch/datasets/frames/data/episode0.hdf5"
+with h5py.File(path) as f:
+    print(f.attrs["frames"], f.attrs["complete"], f.attrs["success"])
+    print(f["data/sensor/head_camera/rgb"].shape)
+    print(f["data/robot/robot/target_qpos"].shape)
+```
+
+The `frames` attribute gives the frame count `T`. The default head images have shape `(T, 240, 320, 3)` and joint targets have shape `(T, 16)`. To select successful demonstrations, check that both `complete` and `success` are true.
+
+**Episode identity and instructions.** Use the `world_id`, `env_id` and `episode_id` attributes to find the corresponding episode record within this world. When the task provides language instructions, read the primary instruction from `f.attrs["description"]` and the full list from `f["instructions"].asstr()[:]`.
+
+## Camera images
+
+Each RGB stream has shape `(T, H, W, 3)` and type `uint8`. The same camera group contains the intrinsics `intrinsic_matrices`, position `pos_w` and orientation `quat_w_world`.
+
+| Camera | HDF5 path | Policy input |
+| --- | --- | --- |
+| Head | `data/sensor/head_camera/rgb` | `cam_head` |
+| Left wrist | `data/sensor/left_camera/rgb` | `cam_left` |
+| Right wrist | `data/sensor/right_camera/rgb` | `cam_right` |
+| [Third person](/en/docs/roboevolve/replay) | `data/sensor/third_view_camera/rgb` | Omitted by default |
+
+## Joints and mobile base
+
+The fields below are relative to `data/robot/robot/`. Only mobile tasks include the base fields.
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `qpos` | `(T, 16)` | Measured joint positions |
+| `target_qpos` | `(T, 16)` | Joint targets sent to the controller |
+| `chassis/command` | `(T, 2)` | Forward speed and yaw rate commands |
+| `chassis/pose` | `(T, 7)` | Base pose |
+| `chassis/velocity` | `(T, 6)` | Linear and angular velocity of the base |
+
+`qpos` and `target_qpos` share the same column order. The Python slices `0:6`, `6:8`, `8:14` and `14:16` select the left arm, left fingers, right arm and right fingers, respectively. The default [ACT interface](/en/docs/roboevolve/actions) uses only the first finger position on each side.
+
+## Align samples in time
+
+Within an episode, row `i` of every stream belongs to the same sample. The switch task runs physics at 240 Hz and takes one control step every four physics steps. Regular sampling occurs every six control steps, giving a nominal rate of 10 Hz.
+
+The expert also retains action boundaries and the final frame. For example, if regular samples fall on steps 1, 7 and 13, an action ending at step 9 may add another sample there.
+
+| Index | Use |
+| --- | --- |
+| `index/simulation_time` | Align or resample in simulated seconds |
+| `index/physics_step_count` | Find the cumulative physics step count at each sample |
+| `index/frame_index`, `index/row_index` | Locate the write batch and the row within it. Batch numbers can have gaps within an episode during parallel recording |
+
+## Export to LeRobot [#lerobot]
+
+For LeRobot v3, install the writer in a separate environment from the repository root.
+
+```bash
+python -m venv .cache/lerobot-env
+.cache/lerobot-env/bin/python -m pip install -e '.[datasets-lerobot]'
+```
+
+Add `--dataset lerobo` to the collection command and use a fresh output directory. The launcher selects the environment above automatically. The default mapping sends `qpos` to `observation.state` and `target_qpos` to `action`. See `config/plugin/dataset/lerobo.yml` for the mapping.

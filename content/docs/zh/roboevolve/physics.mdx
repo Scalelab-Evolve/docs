@@ -1,0 +1,47 @@
+---
+title: "物理后端与求解器"
+description: "查看任务默认的物理后端，切换刚体、布料和流体求解器，核对采集与评测的实际步长。"
+---
+
+## 默认配置
+
+[操作任务集](/zh/docs/roboevolve/tasks)的采集与评测共用任务物理配置。首次运行时，按下表[安装依赖](/zh/docs/roboevolve/dependencies)，省略 `--physics` 即可使用任务默认值。
+
+| 任务 | 物理后端 | `--physics` |
+| --- | --- | --- |
+| 拨动开关、打开笔记本、打开微波炉、双物入屉、双瓶投放、移动入炉 | Newton MJWarp | `newton_mjwarp` |
+| 移取试管、拧松试管盖 | [MuJoCo AutoBio](/zh/docs/roboevolve/dependencies#autobio) | `mujoco-autobio` |
+| 倒饮料、叠衣服 | [LambdaSim](/zh/docs/roboevolve/dependencies#lambdasim) | `lambdasim` |
+
+配置文件位于 `config/script/collect/roboevolve-v0.2.0/`。在此版本中，`--physics mujoco` 与 `--physics newton_mjwarp` 指向同一个物理后端。`--renderer mujoco` 则选择 [MuJoCo OpenGL 渲染器](/zh/docs/roboevolve/rendering)。
+
+## 切换物理后端
+
+例如，在 RTX 主机上使用 PhysX 采集[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)，保留默认的 Isaac RTX 相机。
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --physics physx --trajectory-dir runs/switch-physx
+```
+
+在[评测命令](/zh/docs/roboevolve/evaluation)中追加 `--physics physx` 可使用相同后端。核对两次运行的配置时，请查看以下字段。
+
+| 流程 | 文件 | 字段 |
+| --- | --- | --- |
+| 专家采集 | 轨迹目录中的 `config.yml` | `effective.physics_backend`、`effective.physics_solver` 和 `effective.control_dt` |
+| 策略评测 | `--report` 指定的 JSON 文件 | 每条结果的 `physics`、`physics_dt` 和 `decimation` |
+
+一个控制步的仿真时长为 `physics_dt × decimation` 秒。切换后端时，步长和评测步数上限都可能变化。例如，拧松试管盖默认最多执行 5900 个控制步，使用 LambdaSim 时为 9500 步。跨后端对齐轨迹时请使用[仿真时间戳](/zh/docs/roboevolve/dataset)。
+
+## 布料与流体
+
+`--physics` 选择整个世界的物理后端。叠衣服和倒饮料还会按材料选择求解器。使用任务默认配置时，切换后端会自动更新以下字段。
+
+| 任务与字段 | LambdaSim 默认值 | 切换至 Newton MJWarp 或 PhysX 后 |
+| --- | --- | --- |
+| [叠衣服](/zh/docs/roboevolve/aloha/fold_cloth) · `task_options.cloth_solver` | `verafiber_xpbd` | `newton_vbd` |
+| [倒饮料](/zh/docs/roboevolve/aloha/pour_drink) · `task_options.fluid_solver` | `lambdasim_df_sph` | `newton_implicit_mpm` |
+
+例如，叠衣服时传入 `--physics newton_mjwarp`，由 MJWarp 处理刚体、VBD 处理布料。此时会恢复通用的物理步长和控制间隔。直接传入 `--physics newton_vbd` 会切换整个世界的后端。
+
+有关 LambdaSim 的安装与运行环境，请参阅 [MT-LambdaSim](https://github.com/MooreThreads/MT-LambdaSim) 和[摩尔线程文档中心](https://docs.mthreads.com/)。

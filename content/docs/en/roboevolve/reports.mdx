@@ -1,0 +1,84 @@
+---
+title: "Reports and success rates"
+description: "Compute task success rates from individual outcomes and distinguish evaluation results from training peaks."
+---
+
+`--report` writes a JSON array. Each record covers one round in one world. The `envs` mapping stores trial results by environment ID.
+
+## Read the report
+
+This excerpt comes from `hold.json` in the [hold policy example](/en/docs/roboevolve/xpolicylab).
+
+```json
+[
+  {
+    "status": "completed",
+    "steps": 2,
+    "inference_calls": 2,
+    "envs": {"0": {"status": "truncated", "steps": 2}}
+  }
+]
+```
+
+The outer `completed` status means the round ended. Environment `"0"` reached its two-step limit and returned `truncated`. The trial counts as a timeout, giving a success rate of 0/1.
+
+| Field | Meaning |
+| --- | --- |
+| `physics`, `physics_dt`, `decimation` | Physics backend, physics step duration and physics steps per control step. Multiply the last two for the control period in seconds |
+| `steps`, `inference_calls`, `inference_seconds` | Control steps, inference calls and inference time including communication for this round |
+| `envs[id].status` | `success`, `failure`, `truncated` or an abnormal status |
+| `envs[id].steps`, `envs[id].transitions` | Control steps when this environment finished and its task state transitions |
+| `envs[id].score` | Optional progress score. Use `status` to determine success |
+
+<Callout type="warn">
+If an environment returns `error`, inspect `reason`. Check `camera` for `invalid_camera_pose` and `field` for `nonfinite_state` or `nonfinite_action`. Resolve the issue and rerun errored, interrupted or missing trials under the same settings before reporting.
+</Callout>
+
+## Compute the success rate
+
+Count each episode in each environment as one trial. **Success rate = successes ÷ (successes + failures + timeouts)**.
+
+This example reads the main report from [four environments and two rounds](/en/docs/roboevolve/eval-batch) and expects eight trials. Adjust the expected count when you change the number of environments or rounds.
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+batches = json.loads(Path("batch.json").read_text())
+states = [env["status"] for b in batches for env in b["envs"].values()]
+if len(states) != 8 or any(b["status"] != "completed" for b in batches):
+    raise SystemExit("Incomplete evaluation")
+if set(states) - {"success", "failure", "truncated"}:
+    raise SystemExit("Resolve evaluation errors first")
+wins = states.count("success")
+print(f"{wins}/{len(states)} = {wins / len(states):.2%}")
+PY
+```
+
+## Match layouts across trials
+
+When comparing policies, match the task, scene, layout, instruction and control step budget. The same environment ID can refer to a different layout after a reset.
+
+| Field | Use |
+| --- | --- |
+| `episode_id` | Identify a round shared by all its environments |
+| `scene_id`, `seed` | Look up the background and effective seed of this world |
+| `initial_episode_ids` | Find layouts assigned when building the world to [recreate the initial layout](/en/docs/roboevolve/collect-batch) |
+| `layout_episode_ids` | Identify the actual layouts for this round |
+| `envs[id].instruction` | Check the instruction sent to the policy in this environment |
+
+## Read the leaderboard
+
+The leaderboard compares the [π0.5 policy](/en/docs/roboevolve/rlinf) after supervised fine-tuning and after online reinforcement learning.
+
+| Column | Metric |
+| --- | --- |
+| SFT | Independent evaluation after supervised fine-tuning |
+| RL · ODE | Separate ODE evaluation after online reinforcement learning |
+| Gain | RL · ODE minus SFT in percentage points |
+| RL peak | Highest rollout success rate during training, excluded from gain |
+
+Compute a rate per task first, then take the arithmetic mean across matching tasks. The eight-task mean uses the same eight tasks reported for both evaluations. The ten-task mean requires a complete column. Missing and pending results do not count as zeros.
+
+RoboRSIBench defines separate [evaluation protocols](/en/docs/roborsibench/protocols) and a [report format](/en/docs/roborsibench/runs).

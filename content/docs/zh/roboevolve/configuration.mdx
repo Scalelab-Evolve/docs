@@ -1,0 +1,50 @@
+---
+title: "任务配置与语言指令"
+description: "根据任务 ID 查找配置，核对默认参数和每个环境的语言指令。"
+---
+
+## 查找任务配置
+
+以[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)为例。采集和评测都传入 `--task tabletop.turn_switch`。评测沿用采集的场景配置，再加载策略适配器和评测步数上限。
+
+| 配置项 | 仓库中的位置 |
+| --- | --- |
+| 任务清单、本体和相机默认值 | `config/script/collect/roboevolve-v0.2.0.yml` |
+| 任务种子、机器人初始位姿 | `config/script/collect/roboevolve-v0.2.0/turn_switch.yml` |
+| 共用物理与规划配置 | `config/script/collect/roboevolve-v0.2.0/defaults/` |
+| 背景、桌面和可选物体 | `config/world/task_config/tabletop.yml` 中的 `tasks.turn_switch` |
+| 语言指令模板 | `config/task_instruction/tabletop/turn_switch.json` |
+| 评测步数上限 | `config/script/eval/roboevolve-v0.2.0/base.yml` 中的 `max_steps` |
+| 策略适配器和动作频率 | [评测配置表](/zh/docs/roboevolve/actions) |
+
+切换任务时使用[任务表](/zh/docs/roboevolve/tasks)中的完整 ID。AutoBio 的文件名带有 `autobio_` 前缀，例如 `autobio.transfer_tube` 对应 `autobio_transfer_tube.yml` 和 `autobio_transfer_tube.json`。
+
+## 查看生效的参数
+
+完成[资产准备](/zh/docs/roboevolve/assets)后，在仓库根目录运行以下代码。它只解析采集参数，输出任务、本体、物理后端、渲染器和相机分辨率。
+
+```bash
+bash script/launch/roboevolve-python.sh - <<'PY'
+from script.collect_data import parse_collection_args
+
+cfg = parse_collection_args(["--task", "tabletop.turn_switch"])
+print(cfg.task, cfg.task_options["robot_name"], cfg.physics)
+print(cfg.render["backend"], cfg.sensor["camera"]["width"], cfg.sensor["camera"]["height"])
+PY
+```
+
+```text
+tabletop.turn_switch aloha-agilex newton_mjwarp
+isaac_rtx 320 240
+```
+
+在参数列表末尾添加 `"--camera-mode", "preview"` 后，相机分辨率应变为 `640 480`。
+
+## 读取当前指令
+
+每次重置后，评测程序默认调用 `task.instruction(env_id)` 获取当前环境的指令。策略从 `obs["instruction"]` 读取这条指令。
+
+- [双物入屉](/zh/docs/roboevolve/aloha/put_object_cabinet)使用模板 `Put {items} in the lower drawer, then close it.`。`{items}` 由本回合的两件物品名称填充。
+- [移取试管](/zh/docs/roboevolve/aloha/autobio_transfer_tube)根据源架所在侧指定左臂或右臂。同一批环境的指令可能不同。
+
+若在评测配置中设置了 `run.instruction`，只有与该任务已注册模板完全匹配的字符串才会展开占位符。其他文本原样传给策略。可在[评测报告](/zh/docs/roboevolve/reports)的 `envs[id].instruction` 中核对实际指令。

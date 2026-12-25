@@ -1,0 +1,46 @@
+---
+title: "Run a task scene"
+description: "Watch the expert in the Kit viewer, select a 3DGS background or inspect the initial layout."
+---
+
+## Watch the expert
+
+After [preparing the assets](/en/docs/roboevolve/assets), run either example from the RoboEvolve repository root. Both open the Kit viewer and run the built-in expert with trajectory recording disabled.
+
+**Flip a switch** uses [Newton MJWarp](/en/docs/roboevolve/dependencies#newton). Prepare the [InteriorGS background](/en/docs/roboevolve/assets#interiorgs) `0637_841444` first.
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --set headless=false --visualizer kit --set data.enabled=false
+```
+
+**Transfer a test tube** uses [MuJoCo AutoBio](/en/docs/roboevolve/dependencies#autobio). The asset package includes the `lab1` background.
+
+```bash
+bash script/launch/collect.sh --task autobio.transfer_tube --scene-id lab1 \
+  --set headless=false --visualizer kit --set data.enabled=false
+```
+
+On a headless server, omit `--set headless=false --visualizer kit`. To save images and joint targets, see [expert collection](/en/docs/roboevolve/collect).
+
+## Select a task and scene
+
+| Option | Usage |
+| --- | --- |
+| `--task` | Choose a full ID from the [task catalog](/en/docs/roboevolve/tasks). |
+| `--seed` | Set the launch seed. The [task profile](/en/docs/roboevolve/configuration) supplies the default. |
+| `--scene-id` | Fix one 3DGS background from the task’s scene pool. |
+| `--num-scenes` | Limit the number of backgrounds sampled. An explicit `--scene-id` takes precedence. |
+
+One background can support several tables and object layouts. To reproduce a layout, match the task ID, seed, scene options and environment count. Even with `--num-scenes 1`, the launcher may sample a background and derive a new seed. See [batch collection](/en/docs/roboevolve/collect-batch) for details.
+
+## Inspect the initial layout
+
+To keep the robot idle, create `preview.py` in the repository root. The following controller waits for 1800 simulation steps.
+
+```python
+def observe(task, session, steps=1800):
+    session.scene.wait(steps=steps)
+```
+
+Append `--program preview:observe` to either launch command. The session ends when the wait finishes.

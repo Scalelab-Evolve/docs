@@ -1,0 +1,142 @@
+---
+title: Component dependencies
+description: Install the components required by your task, physics backend and renderer. Skip components you already have.
+---
+
+Run the commands from the RoboEvolve repository root. This table follows the default profiles in the [Manipulation Suite](/en/docs/roboevolve/tasks).
+
+| Workflow | Components |
+| --- | --- |
+| Tabletop or mobile tasks | [Newton MJWarp](#newton), [3DGS backgrounds](#gsplat) |
+| AutoBio tube tasks | [MuJoCo AutoBio](#autobio), [3DGS backgrounds](#gsplat) |
+| Folding or pouring | [LambdaSim](#lambdasim), [3DGS backgrounds](#gsplat) |
+| Expert collection | Add [cuRobo](#curobo) to the task dependencies |
+| Policy evaluation | Add [XPolicyLab](/en/docs/roboevolve/xpolicylab) to the task dependencies |
+
+**For the first switch run**, install [Newton MJWarp](#newton), [cuRobo](#curobo) and [gsplat](#gsplat), then [download the assets](/en/docs/roboevolve/assets).
+
+## Physics backends
+
+### Newton MJWarp [#newton]
+
+For [parallel collection](/en/docs/roboevolve/collect-batch), check [mixed layouts in Isaac Lab](#mixed-layouts) first. Rerun the mesh installer below after changing Isaac Lab patches.
+
+Install the pinned dependencies shared by Newton and AutoBio. Run this command once for both backends.
+
+```bash
+deps=roboevolve/engine/physics/mujoco_autobio/dependencies
+python -m pip install --no-deps --require-hashes \
+  --target .cache/mujoco-autobio/packages -r "$deps/requirements.txt"
+```
+
+Set `ISAACLAB_ROOT` to the Isaac Lab source directory used by your environment. The mesh runtime installer requires the system command `patch`.
+
+```bash
+python roboevolve/engine/physics/newton/mesh_runtime/install.py \
+  --isaaclab "$ISAACLAB_ROOT"
+```
+
+### MuJoCo AutoBio [#autobio]
+
+Install the shared packages above. For direct AutoBio or lab runs, set the package path in the current terminal.
+
+```bash
+export PYTHONPATH="$PWD/.cache/mujoco-autobio/packages${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+### LambdaSim [#lambdasim]
+
+Run the installer in the active Python 3.12 simulation environment. It downloads prebuilt LambdaSim 1.0.0 and Ektro packages from Moore Threads and installs MuJoCo 3.10.0 and OpenEXR.
+
+```bash
+bash roboevolve/engine/physics/lambdasim/setup-lambdasim.sh
+```
+
+Dependencies live in `.cache/lambdasim/site`. [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) and [fold a shirt](/en/docs/roboevolve/aloha/fold_cloth) use this backend by default. See the [Moore Threads documentation](https://docs.mthreads.com/) and [MT-LambdaSim](https://github.com/MooreThreads/MT-LambdaSim) for APIs and releases.
+
+## Planners
+
+### cuRobo [#curobo]
+
+For Conda, activate the simulator environment first. The script creates a separate environment for the planner.
+
+```bash
+export ISAAC61_CONDA_SH="$(conda info --base)/etc/profile.d/conda.sh"
+export ISAAC61_ENV="$CONDA_PREFIX"
+bash plugin/tool/planner/curobo_planner/scripts/bootstrap_venv.sh
+export PLANNER_PYTHON="$PWD/plugin/tool/planner/curobo_planner/.venv/bin/python"
+```
+
+Set `PLANNER_PYTHON` in each new collection shell. If you have a compatible environment, pass its Python interpreter to `--planner-python`.
+
+### Pink
+
+Install [Pink](/en/docs/roboevolve/skills) separately when using this planner.
+
+```bash
+python -m venv .cache/pink
+.cache/pink/bin/python -m pip install \
+  -r plugin/tool/planner/pink_planner/requirements.txt
+```
+
+Pass `--planner-backend pink --planner-python "$PWD/.cache/pink/bin/python"` when launching.
+
+## Rendering
+
+### 3DGS backgrounds [#gsplat]
+
+If you have a compatible gsplat environment, set `CAMERA_MIX_3DGS_PYTHON` to its interpreter. Alternatively, create a separate Conda environment.
+
+```bash
+conda env create -f roboevolve/scene/sensor/sensors/utils/environment.yml
+export CAMERA_MIX_3DGS_PYTHON="$(conda run -n evolve-gsplat which python)"
+```
+
+### OVRTX
+
+The Manipulation Suite defaults to Isaac RTX. Install OVRTX for separate rendering workers.
+
+```bash
+uv pip install --python "$(command -v python)" \
+  --target .cache/ovdeps --group ovrtx --only-binary :all:
+```
+
+If USD 26.11 reports `Duplicate schema identifiers`, check the worker’s USD version and plugin paths. You can also switch to [Isaac RTX](/en/docs/roboevolve/rendering).
+
+## RoboRSIBench [#roborsibench]
+
+For Playground and Exam, install the submodule revision pinned by the main repository.
+
+```bash
+git submodule update --init -- plugin/RoboRSIBench
+python -m pip install -e ./plugin/RoboRSIBench
+```
+
+[Run a benchmark evaluation](/en/docs/roborsibench/quickstart)
+
+## Parallel scenes and Isaac Lab patches [#mixed-layouts]
+
+Environments in a world may use different meshes for tables or objects. If you see `Mixed collision assets`, check that the Newton mesh runtime is installed in this checkout and that the solver supports per-environment collision geometry. The following commands modify Isaac Lab sources. Use a separate checkout matching your installation and check compatibility before applying patches.
+
+**Mixed layouts.** If Isaac Lab reports that explicit worlds are unavailable, check your source revision against the cloner patch in this checkout. For a compatible checkout lacking `SUPPORTS_EXPLICIT_WORLD_STRATEGY`, set `ISAACLAB_ROOT` to that checkout and apply the patch once.
+
+```bash
+file="$PWD/script/patches/isaaclab-explicit-worlds.patch"
+git -C "$ISAACLAB_ROOT" apply --check "$file" &&
+git -C "$ISAACLAB_ROOT" apply "$file"
+```
+
+**Camera and scene paths.**
+
+Identify the Isaac Lab source checkout used by the runtime. The patches below cover USD lookup, camera row order, rigid-body and camera path resolution, and heterogeneous Newton shapes. Apply the camera row-order patch before camera resource paths. Check compatibility first. Skip each patch that is already applied or fails the check, then restart Kit after changes.
+
+```bash
+sdk="${ISAACLAB_ROOT:-$PWD/.cache/IsaacLab}"
+for patch in \
+  isaaclab-direct-prim-lookup isaaclab-camera-row-order \
+  isaaclab-camera-resource-paths isaaclab-physx-resource-paths \
+  isaaclab-newton-heterogeneous-shapes isaaclab-newton-frame-paths; do
+  file="$PWD/script/patches/$patch.patch"
+  git -C "$sdk" apply --check "$file" && git -C "$sdk" apply "$file"
+done
+```

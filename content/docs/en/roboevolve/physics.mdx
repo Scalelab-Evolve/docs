@@ -1,0 +1,47 @@
+---
+title: "Physics backends and solvers"
+description: "Find each task’s default physics backend, switch solvers and check the timestep used for collection and evaluation."
+---
+
+## Task defaults
+
+Collection and evaluation share physics settings for the [manipulation tasks](/en/docs/roboevolve/tasks). [Install the dependencies](/en/docs/roboevolve/dependencies) for your task and omit `--physics` to use its default backend.
+
+| Tasks | Physics backend | `--physics` |
+| --- | --- | --- |
+| Switch, laptop, microwave, drawer, bottle disposal and pizza placement | Newton MJWarp | `newton_mjwarp` |
+| Transfer a test tube and loosen a tube cap | [MuJoCo AutoBio](/en/docs/roboevolve/dependencies#autobio) | `mujoco-autobio` |
+| Pour a drink and fold a shirt | [LambdaSim](/en/docs/roboevolve/dependencies#lambdasim) | `lambdasim` |
+
+Task configurations live in `config/script/collect/roboevolve-v0.2.0/`. In this release, `--physics mujoco` and `--physics newton_mjwarp` select the same physics backend. The separate `--renderer mujoco` option selects the [MuJoCo OpenGL renderer](/en/docs/roboevolve/rendering).
+
+## Switch the physics backend
+
+To collect a [switch episode](/en/docs/roboevolve/aloha/turn_switch) with PhysX on an RTX host, keep the default Isaac RTX camera and run the following command.
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --physics physx --trajectory-dir runs/switch-physx
+```
+
+Append `--physics physx` to the [evaluation command](/en/docs/roboevolve/evaluation) to use the same backend. Check the following fields to compare the two runs.
+
+| Run | File | Fields |
+| --- | --- | --- |
+| Expert collection | `config.yml` in the trajectory directory | `effective.physics_backend`, `effective.physics_solver` and `effective.control_dt` |
+| Policy evaluation | JSON file specified by `--report` | `physics`, `physics_dt` and `decimation` in each result |
+
+One control step spans `physics_dt × decimation` seconds of simulated time. Changing backends can affect both the timestep and the evaluation budget. For example, loosening a tube cap allows 5,900 control steps by default and 9,500 with LambdaSim. Use [simulation timestamps](/en/docs/roboevolve/dataset) to align trajectories across backends.
+
+## Cloth and fluids
+
+`--physics` selects the physics backend for the entire world. The cloth and fluid tasks also select a solver for each material. When you start from the task defaults, switching backends updates the following fields automatically.
+
+| Task and field | LambdaSim default | With Newton MJWarp or PhysX |
+| --- | --- | --- |
+| [Fold a shirt](/en/docs/roboevolve/aloha/fold_cloth) · `task_options.cloth_solver` | `verafiber_xpbd` | `newton_vbd` |
+| [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) · `task_options.fluid_solver` | `lambdasim_df_sph` | `newton_implicit_mpm` |
+
+For example, `--physics newton_mjwarp` in cloth folding uses MJWarp for rigid bodies and VBD for cloth. It also restores the common timestep and control interval. Passing `--physics newton_vbd` selects a backend for the entire world.
+
+For LambdaSim installation and runtime requirements, see [MT-LambdaSim](https://github.com/MooreThreads/MT-LambdaSim) and the [Moore Threads documentation](https://docs.mthreads.com/).

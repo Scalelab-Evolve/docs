@@ -1,0 +1,49 @@
+---
+title: "视频与回放"
+description: "录制四视角视频，或从已有的 HDF5 轨迹导出单路录像。"
+---
+
+## 录制四视角视频
+
+[采集专家轨迹](/zh/docs/roboevolve/collect)默认将图像写入 HDF5。准备好[开关场景的点云](/zh/docs/roboevolve/assets#interiorgs)，同时启用第三视角和视频导出，即可在采集时生成四视角 MP4。
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir runs/switch-video \
+  --set sensor.camera.third_view.enabled=true \
+  --set data.datasets.frames.options.video=true
+```
+
+打开 `runs/switch-video/datasets/frames/video/episode0.mp4`。每个回合生成一条合成视频。
+
+| 位置 | 左侧 | 右侧 |
+| --- | --- | --- |
+| 上排 | 头部相机 | 左腕相机 |
+| 下排 | 右腕相机 | 第三视角 |
+
+默认每路 320 × 240，合成后为 640 × 480。追加 `--camera-mode preview` 可将[每路分辨率](/zh/docs/roboevolve/rendering)调至 640 × 480，合成后为 1280 × 960。
+
+## 从已有轨迹导出单路视频
+
+在仓库根目录运行以下示例。PyAV 将拨动开关轨迹中的头部图像写入 `head.mp4`。要导出其他视角，替换为录制时保存的[相机路径](/zh/docs/roboevolve/dataset)。
+
+```python
+import av
+import h5py
+
+path = "runs/switch/datasets/frames/data/episode0.hdf5"
+with h5py.File(path) as src, av.open("head.mp4", "w") as dst:
+    images = src["data/sensor/head_camera/rgb"]
+    stream = dst.add_stream("libx264", rate=10)
+    stream.height, stream.width = images.shape[1:3]
+    stream.pix_fmt = "yuv420p"
+    for rgb in images:
+        dst.mux(stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")))
+    dst.mux(stream.encode())
+```
+
+## 回放时间与控制频率
+
+示例以固定的 10 帧每秒播放。专家在动作边界可能额外采样，测量动作时长时请读取 `index/simulation_time`。
+
+若要在仿真中执行动作，请通过 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 按[控制频率](/zh/docs/roboevolve/actions)返回目标。拨动开关任务的控制频率为 60 Hz，直接逐帧发送录制的 `target_qpos` 会改变动作时长。

@@ -1,0 +1,36 @@
+---
+title: "倒饮料"
+description: "把饮料从瓶中倒入杯子，再将瓶子竖直放回原位附近。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.pour_drink` | `aloha-agilex` | `lambdasim` | 1800 |
+
+## 场景与操作
+
+桌上有一只装有饮料的开口瓶和一个杯子。对准杯口，倾斜瓶身倒入液体，再把瓶子扶正，放回起点附近。默认使用 [LambdaSim](/zh/docs/roboevolve/physics) 的 `lambdasim_df_sph` 求解器。
+
+## 成功条件
+
+- **杯中液量**至少为 150 mL。只统计在杯内且已离开瓶子的液体粒子，所有粒子坐标须为有限值。
+- **瓶子参考点**距起点的水平距离不超过 16 cm，瓶底与桌面的高度差不超过 2 cm。
+- **瓶轴**与桌面法向的点积至少为 0.85。
+
+评测默认启用 `stop_on_topple`。若连续 6 次检测到瓶子倒在桌面附近，回合会以 `bottle_toppled` 提前失败。
+
+判定实现　`task/tabletop/pour_drink.py` → `_poured`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.pour_drink
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.pour_drink
+```

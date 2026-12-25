@@ -1,0 +1,36 @@
+---
+title: "任务总览"
+description: "查询十项操作任务的完整 ID、默认评测步数和成功条件。"
+---
+
+## 操作任务集 [#aloha-10]
+
+[专家采集](/zh/docs/roboevolve/collect)和[策略评测](/zh/docs/roboevolve/evaluation)使用相同的 `--task` 参数。例如，拨动开关使用 `--task tabletop.turn_switch`。点击任务名称查看场景、成功条件和运行命令。
+
+| 类型 | 任务 | `--task` | 评测步数上限 |
+| --- | --- | --- | ---: |
+| 桌面 | [拨动开关](/zh/docs/roboevolve/aloha/turn_switch) | `tabletop.turn_switch` | 1020 |
+| 桌面 | [打开笔记本](/zh/docs/roboevolve/aloha/open_laptop) | `tabletop.open_laptop` | 3540 |
+| 桌面 | [打开微波炉](/zh/docs/roboevolve/aloha/open_microwave) | `tabletop.open_microwave` | 3540 |
+| 桌面 | [双物入屉](/zh/docs/roboevolve/aloha/put_object_cabinet) | `tabletop.put_object_cabinet` | 4200 |
+| 移动 | [双瓶投放](/zh/docs/roboevolve/aloha/put_bottles_dustbin_mobile) | `mobile.put_bottles_dustbin_mobile` | 2400 |
+| 移动 | [移动入炉](/zh/docs/roboevolve/aloha/place_pizza_oven_mobile) | `mobile.place_pizza_oven_mobile` | 6000 |
+| AutoBio | [拧松试管盖](/zh/docs/roboevolve/aloha/autobio_screw_loose) | `autobio.screw_loose` | 5900 |
+| AutoBio | [移取试管](/zh/docs/roboevolve/aloha/autobio_transfer_tube) | `autobio.transfer_tube` | 900 |
+| 流体 | [倒饮料](/zh/docs/roboevolve/aloha/pour_drink) | `tabletop.pour_drink` | 1800 |
+| 柔性体 | [叠衣服](/zh/docs/roboevolve/aloha/fold_cloth) | `tabletop.fold_cloth` | 2400 |
+
+表中上限按默认配置下的控制步计算，移动任务的导航也计入步数。各任务的步数和物理后端可在[任务配置](/zh/docs/roboevolve/configuration)中查阅。
+
+## 运行准备
+
+按[资产下载说明](/zh/docs/roboevolve/assets)准备机器人、物体和背景。AutoBio 使用资产包内的实验室背景，其他任务的默认 3DGS 背景需另行获取。不同任务可以共用同一份资产目录。
+
+| 任务类型 | 机器人 | 默认物理后端与安装说明 |
+| --- | --- | --- |
+| 桌面 | `aloha-agilex` | [Newton MJWarp](/zh/docs/roboevolve/dependencies#newton) |
+| 移动 | `aloha-agilex-mobile` | [Newton MJWarp](/zh/docs/roboevolve/dependencies#newton) |
+| AutoBio | `aloha-agilex` | [MuJoCo AutoBio](/zh/docs/roboevolve/dependencies#autobio) |
+| 流体、柔性体 | `aloha-agilex` | [LambdaSim](/zh/docs/roboevolve/dependencies#lambdasim) |
+
+要固定背景或查看初始布局，请参阅[运行任务场景](/zh/docs/roboevolve/run-scene)。超市、厨房和实验室基准另见 [RoboRSIBench 任务表](/zh/docs/roborsibench/tasks)。其中实验室任务使用 `lab.*`，本页的试管任务使用 `autobio.*`。

@@ -1,0 +1,66 @@
+---
+title: "Connect XPolicyLab"
+description: "Start a policy server without model weights and verify observation and action transfer in two control steps."
+---
+
+The [evaluation plugin](/en/docs/roboevolve/plugins) sends observations to XPolicyLab over WebSocket and the server returns action sequences. If you already have a compatible service, [run the evaluation](/en/docs/roboevolve/evaluation) directly.
+
+## Install the client and server
+
+Open two terminals on the same machine. Activate the simulation environment and enter the RoboEvolve repository root in both. Install [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab) in one terminal.
+
+```bash
+git clone https://github.com/XPolicyLab/XPolicyLab.git ../XPolicyLab
+python -m pip install -e ../XPolicyLab
+```
+
+## Terminal 1 · Start the policy server
+
+`Hold` uses the current joint positions of a fixed-base ALOHA robot as the next target. Leave the server running.
+
+```bash
+python - <<'PY'
+import asyncio
+from XPolicyLab.client_server.ws.model_server import PolicyServer, PolicyServerConfig
+
+class Hold:
+    def reset(self):
+        self.state = None
+
+    def update_obs(self, obs):
+        self.state = obs["state"]
+
+    def get_action(self):
+        return [self.state]
+
+    def on_trial_end(self, result):
+        print(result["envs"], flush=True)
+
+server = PolicyServer(Hold(), PolicyServerConfig(host="127.0.0.1", port=19000))
+asyncio.run(server.serve_forever())
+PY
+```
+
+## Terminal 2 · Verify the connection
+
+Prepare the [switch scene point cloud](/en/docs/roboevolve/assets#interiorgs), then run two control steps with recording disabled.
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --max-steps 2 --no-eval-video --report hold.json
+```
+
+Read the first record in the `hold.json` array. Expect `inference_calls` to be `2` and `envs["0"].status` to be `truncated`. The hold policy leaves the switch untouched, so the episode ends at the step limit. See [evaluation reports](/en/docs/roboevolve/reports) for the other fields.
+
+## Connect your own policy
+
+Press Ctrl+C in terminal 1 to stop the service. Replace `Hold` with your policy, implement the methods below and restart the service.
+
+| Method | Responsibility |
+| --- | --- |
+| `reset()` | Clear policy history at the start of each round |
+| `update_obs(obs)` | Read the instruction, images and joint state and update the policy input |
+| `get_action()` | Return a nonempty [action sequence](/en/docs/roboevolve/actions) using the latest input |
+| `on_trial_end(result)` | Optionally read the outcome for each environment |
+
+Mobile tasks also require [base velocity commands](/en/docs/roboevolve/actions). Use the [batch interface](/en/docs/roboevolve/eval-batch) when running multiple environments.

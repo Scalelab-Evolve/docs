@@ -1,0 +1,44 @@
+---
+title: Run your first task
+description: Flip a switch with a scripted expert, check the outcome and open the first HDF5 trajectory.
+---
+
+Prepare the [simulation environment](/en/docs/roboevolve/install), [task assets](/en/docs/roboevolve/assets) and [Newton MJWarp, cuRobo and 3DGS dependencies](/en/docs/roboevolve/dependencies). Run the commands below from the RoboEvolve repository root. You can leave the policy server offline.
+
+This example uses [one InteriorGS background](/en/docs/roboevolve/assets#interiorgs). Keep `--scene-id` in the command. Use a fresh output directory for each run and update the path in the reading example to match.
+
+## Run the expert
+
+The first time you load a 3DGS background, compiling the CUDA extension can take a few minutes. Follow progress in `runs/switch/logs/collect.log`.
+
+```bash
+out=runs/switch
+bash script/launch/collect.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+The launcher starts one headless environment. The gripper presses the rocker switch and withdraws. The [switch check](/en/docs/roboevolve/aloha/turn_switch) passes when the joint reaches at least 80% of its travel.
+
+## Read the first trajectory
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+import h5py
+
+root = Path("runs/switch")
+report = json.loads((root / "report.json").read_text())
+print(report["session_completed"], report["task_success"])
+with h5py.File(root / "datasets/frames/data/episode0.hdf5") as episode:
+    print(episode["data/sensor/head_camera/rgb"].shape)
+    print(episode["data/robot/robot/target_qpos"].shape)
+PY
+```
+
+The first line reports session completion and task success, in that order. Both should be `True` for a successful run. The next lines show `(T, 240, 320, 3)` and `(T, 16)`. The frame count `T` varies with the duration of the motion.
+
+If the session ends without success, inspect `episodes` in `report.json`. If the trajectory is missing, check the export status in `runs/switch/metadata.json` and the log in `runs/switch/logs/collect.log`.
+
+[Read the data fields](/en/docs/roboevolve/dataset) · [Record four views](/en/docs/roboevolve/replay) · [Connect a policy](/en/docs/roboevolve/xpolicylab)

@@ -1,0 +1,60 @@
+---
+title: "Renderers and cameras"
+description: "Choose a renderer, compare images from the same initial scene and configure camera resolution and views."
+---
+
+## Choose a renderer
+
+For collection and evaluation, `--renderer` selects the camera renderer and `--physics` selects the [physics backend](/en/docs/roboevolve/physics). On NVIDIA RTX hosts, the [manipulation tasks](/en/docs/roboevolve/tasks) default to Isaac RTX. Cameras also work in headless mode.
+
+| Renderer | `--renderer` | Usage |
+| --- | --- | --- |
+| Isaac RTX | `isaac_rtx` | Render all ten tasks inside the Isaac Sim process. |
+| OVRTX | `ovrtx` | Render in separate processes. Two engines alternate frames by default. |
+| MuJoCo OpenGL | `mujoco` | Draw rigid and articulated objects such as switches and laptops with OpenGL. |
+| LambdaSim | `lambdasim` | Use native rendering with `--physics lambdasim`. NVIDIA hosts require a working Vulkan runtime. |
+
+On MUSA devices, LambdaSim physics defaults to its native renderer. The engine also registers a Newton Warp camera (`newton`), which is incompatible with LambdaSim physics. See [Dependencies](/en/docs/roboevolve/dependencies) for the required runtimes.
+
+## Compare renderers in the same scene
+
+Start with the [switch task](/en/docs/roboevolve/aloha/turn_switch). Keep the [scene background](/en/docs/roboevolve/assets#interiorgs), physics backend, seed and episode ID fixed. First collect images from one environment with Isaac RTX.
+
+```bash
+bash script/launch/collect.sh --task tabletop.turn_switch \
+  --scene-id 0637_841444 --num-envs 1 --seed 42 --set 'episode_ids=[1]' \
+  --physics newton_mjwarp --renderer isaac_rtx \
+  --trajectory-dir runs/switch-rtx
+```
+
+Run the command again, replacing `--renderer isaac_rtx` and the output directory as shown below. Keep the other arguments unchanged. The OVRTX example disables pipelining and renders each frame with one engine.
+
+| Renderer arguments | `--trajectory-dir` |
+| --- | --- |
+| `--renderer ovrtx` `--set render.engines=1` `--set render.pipeline=false` | `runs/switch-ovrtx` |
+| `--renderer mujoco` | `runs/switch-mujoco` |
+
+Compare the background, object model, initial poses and field of view in the first frame before inspecting materials, shadows and reflections. Independent expert runs may diverge after contact. To [reproduce an existing layout](/en/docs/roboevolve/collect-batch), use that world’s scene ID, seed and episode IDs.
+
+In clips labeled “Trajectory replay” on the project website, LambdaSim renders motion recorded with the task’s default physics backend. To use LambdaSim for both physics and rendering, add `--physics lambdasim --renderer lambdasim` to the [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) collection command.
+
+## Scene and lighting
+
+- **USD foreground** defines geometry, materials, collision shapes and joint constraints for robots and objects.
+- **3DGS backgrounds** render from each camera pose and composite with the foreground. Objects in the background do not automatically participate in collisions. [Restore the InteriorGS point clouds](/en/docs/roboevolve/assets#interiorgs) before using those scenes.
+- **HDR lighting** uses environment maps to control brightness, reflections and shadows on scene objects.
+
+## Resolution and views
+
+ALOHA captures RGB images from the head and both wrists by default. Append these options to the collection or evaluation command as needed.
+
+| Setting | Arguments |
+| --- | --- |
+| Default resolution of 320 × 240 | `--camera-mode collect` |
+| Preview resolution of 640 × 480 | `--camera-mode preview` |
+| Custom width and height | `--set sensor.camera.width=640` `--set sensor.camera.height=480` |
+| Add an external camera | `--set sensor.camera.third_view.enabled=true` |
+
+`--camera-mode preview` changes only the resolution. To [record four views](/en/docs/roboevolve/replay), enable the external camera and video export. The default [XPolicyLab inputs](/en/docs/roboevolve/actions) still use the head and wrist cameras. Check the policy’s image preprocessing when changing the resolution.
+
+To inspect a scene interactively in a Kit window, add `--set headless=false --visualizer kit` to the [scene launch command](/en/docs/roboevolve/run-scene).

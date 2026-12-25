@@ -1,0 +1,34 @@
+---
+title: "Fold a shirt"
+description: "Fold both sleeves inward, bring the hem toward the collar and release both grippers."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.fold_cloth` | `aloha-agilex` | `lambdasim` | 2400 |
+
+## Scene and actions
+
+A T-shirt, dress shirt or sweater lies on the table. Fold both sleeves inward, bring the hem toward the collar and release both grippers. The default cloth solver is [LambdaSim](/en/docs/roboevolve/physics) `verafiber_xpbd`. During evaluation, gripper commands attach or release nearby cloth particles.
+
+## Success criteria
+
+- Each **sleeve** must be within 15 cm of its target and each **hem corner** within 10 cm. The check measures 3D distances between region centers.
+- The height range along the **hem** is at most 9 cm and all particle coordinates are finite. For a dress shirt, the lowest particle must also be within 2 cm of tabletop height.
+- **Both grippers** have a measured normalized opening of at least 0.9.
+
+Check implementation · `task/tabletop/fold_cloth.py` → `_folded`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.fold_cloth
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.fold_cloth
+```

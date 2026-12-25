@@ -1,0 +1,35 @@
+---
+title: "Load a pizza into the oven"
+description: "Carry the pizza pan by its handle, drive to the oven, place the pan on the upper rack and close the door."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `mobile.place_pizza_oven_mobile` | `aloha-agilex-mobile` | `newton_mjwarp` | 6000 |
+
+## Scene and actions
+
+Grasp the pizza pan by its handle at the prep table and drive to the oven. Open the upper door, slide the pan onto the upper rack, withdraw the gripper and close the door. Send [base velocity and arm targets](/en/docs/roboevolve/actions) together at each control step.
+
+## Success criteria
+
+- The **pan’s** full collision hull, including the handle, fits inside the upper oven cavity with a tolerance of 5 mm.
+- The **upper door** is within 10° of its closed position.
+
+If the pan is on the rack but the check fails, look for a handle protruding beyond the door frame.
+
+Check implementation · `task/mobile/place_pizza_oven_mobile.py` → `_finished`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task mobile.place_pizza_oven_mobile
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task mobile.place_pizza_oven_mobile
+```

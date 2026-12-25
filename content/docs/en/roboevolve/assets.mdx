@@ -1,0 +1,92 @@
+---
+title: Download scene assets
+description: Install the v0.2.0 asset package from ModelScope and add the InteriorGS backgrounds your tasks use.
+---
+
+The [ModelScope dataset](https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Assets) contains robots, objects and scenes. RoboEvolve and RoboRSIBench can share one `assets/` directory.
+
+| What you want to run | What to download |
+| --- | --- |
+| [First task](/en/docs/roboevolve/first-task) | The package and [one background for the switch example](#interiorgs) |
+| [Full manipulation suite](/en/docs/roboevolve/tasks) | The package and 25 InteriorGS point clouds |
+| [AutoBio tube tasks](/en/docs/roboevolve/tasks) | Use the lab captures in the package. Skip InteriorGS. |
+| [RoboRSIBench](/en/docs/roborsibench/install) | The package includes the supermarket, kitchen and lab. Skip InteriorGS. |
+
+## Install the package [#modelscope]
+
+The asset files total about 4.83 GB. Allow additional cache space for Git LFS. If you already have the assets, go to [Check the directory](#verify).
+
+**Before downloading**, confirm that your account has read access to the dataset. Start at the RoboEvolve repository root. Make sure there is no file, directory or symlink named `assets` and choose one method below.
+
+### Git LFS
+
+Install Git LFS and configure your ModelScope Git credentials. The last two commands fetch and verify the large files.
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth=1 \
+  https://www.modelscope.cn/datasets/zanxinchen/RoboEvolve-Preview-Assets.git assets
+git -C assets lfs install --local
+git -C assets lfs pull
+git -C assets lfs fsck
+```
+
+### ModelScope CLI
+
+Alternatively, install the [ModelScope SDK](https://modelscope.cn/docs/datasets/download) in a separate download environment. Use `--dataset` to select the dataset.
+
+For a private dataset, enter your access token at the local prompt. Skip the login step if you have already signed in to the SDK.
+
+```bash
+python -m pip install modelscope
+python - <<'PY'
+from getpass import getpass
+from modelscope.hub.api import HubApi
+
+HubApi().login(getpass("ModelScope token: "))
+PY
+```
+
+Download directly into `assets/`.
+
+```bash
+modelscope download --dataset zanxinchen/RoboEvolve-Preview-Assets \
+  --local_dir "$PWD/assets"
+```
+
+## Check the directory [#verify]
+
+You should see `embodiments/`, `objects/`, `scene/` and `background/` directly under `assets/`. To reuse a shared directory, run `ln -s /absolute/path/to/assets assets` at the repository root. Some benchmark tasks read this path directly. If you set `ROBOEVOLVE_ASSETS` earlier, point it to the same directory or run `unset ROBOEVOLVE_ASSETS` in this terminal.
+
+```bash
+python -c 'import json; print(json.load(open("assets/Preview-Assets.json"))["version"])'
+(cd assets && sha256sum --quiet -c SHA256SUMS)
+```
+
+The first command should print `0.2.0`. The second is silent on success. If files are missing, check for an extra directory level. For Git downloads, make sure `git -C assets lfs pull` finished. See `ASSETS.md` and `NOTICE` in the package for asset usage and terms.
+
+## Add InteriorGS backgrounds [#interiorgs]
+
+Manipulation tasks combine simulated robots and objects with 3DGS backgrounds. The package includes scene layouts, lighting settings and five lab captures. The remaining point clouds are available separately under the [InteriorGS terms](https://huggingface.co/datasets/spatialverse/InteriorGS). Review and accept the conditions on the Hugging Face dataset page, then sign in with the same account in your download environment.
+
+The ModelScope package includes both the script and its index. `assets/background/3DGS/download_interiorgs.py` reads `interiorgs.json` from the same directory, fetches the official PLY files from the pinned revision of `spatialverse/InteriorGS`, checks their SHA-256 hashes and places them under `pointcloud/`.
+
+```bash
+python -m pip install -U huggingface_hub
+hf auth login
+```
+
+**For the switch example**, fetch just the point cloud below. Keep the same `--scene-id` when you launch collection.
+
+```bash
+python assets/background/3DGS/download_interiorgs.py --scene 0637_841444
+python assets/background/3DGS/download_interiorgs.py --verify --scene 0637_841444
+```
+
+**For the full suite or randomized scenes**, download all 25 point clouds listed in `interiorgs.json`. Allow about 1.48 GB plus the Hugging Face cache. The script reuses files that pass verification.
+
+```bash
+python assets/background/3DGS/download_interiorgs.py
+python assets/background/3DGS/download_interiorgs.py --verify
+```
+
+Full verification should print `25 verified, 0 missing or invalid`. The `--verify` option checks local files only. Switch back to the simulation environment, check the [3DGS rendering dependencies](/en/docs/roboevolve/dependencies#gsplat) and [run your first task](/en/docs/roboevolve/first-task).

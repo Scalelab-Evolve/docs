@@ -1,0 +1,31 @@
+---
+title: Online training with RLinf and π0.5
+description: Connect simulation observations and task outcomes to a PPO training run and evaluate the resulting checkpoints independently.
+---
+
+**Set up training separately.** RoboEvolve provides [expert collection](/en/docs/roboevolve/first-task) and [policy evaluation](/en/docs/roboevolve/evaluation). To train π0.5 with RLinf, obtain the training adapter, launcher and weights separately.
+
+## Start from an SFT checkpoint
+
+Run the task in simulation first, then connect the policy. Start with [Flip a switch](/en/docs/roboevolve/aloha/turn_switch) and record an independent SFT evaluation before training.
+
+| Component | What to check |
+| --- | --- |
+| Simulator | Task ID, robot, default physics backend, camera resolution and control step budget. |
+| Trainer | A compatible RLinf adapter, OpenPI environment and simulator interpreter. Manage the two environments separately. |
+| π0.5 policy | SFT weights, matching normalization statistics and the tokenizer used for training. |
+| Inputs and outputs | Head and wrist images, joint order, instruction, gripper dimensions and target frequency. Mobile tasks also require base state and velocity commands. |
+
+Check dimensions and units against [Observations and actions](/en/docs/roboevolve/actions). Map the fields in the training adapter. XPolicyLab can serve a policy for independent evaluation. The trainer performs PPO updates.
+
+## Verify the first update [#first-update]
+
+1. Start with one task and a small batch. After reset, check that the instruction, images and robot state belong to the same environment.
+2. Record applied actions, rewards and termination reasons for each environment. Distinguish success, failure, truncation and execution errors.
+3. After one PPO update, check that the iteration counter advanced, the number of valid trajectories matches your sampling settings and the saved weights reload. If a mobile episode ends before arrival, check base commands, action frequency and rollout length.
+
+## Select and evaluate checkpoints [#checkpoints]
+
+Save the iteration number and training configuration with the weights. Use peak rollout success to select candidates. Switch each candidate to ODE inference and run an [independent evaluation](/en/docs/roboevolve/eval-batch) with matched tasks, initial layouts and budgets. Compare SFT and online RL using the same [reporting rules](/en/docs/roboevolve/reports).
+
+For example, if a task scores 62% with SFT, peaks at 95.70% during online training and reaches 97% in the independent ODE evaluation, the reported gain is **35 percentage points** (97% − 62%).

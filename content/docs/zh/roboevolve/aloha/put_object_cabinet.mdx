@@ -1,0 +1,35 @@
+---
+title: "双物入屉"
+description: "将指令中的两件物品都放入柜子下层抽屉，再关上抽屉。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `tabletop.put_object_cabinet` | `aloha-agilex` | `newton_mjwarp` | 4200 |
+
+## 场景与操作
+
+桌上有一个双层抽屉柜和两件物品。每次重置后，读取[任务指令](/zh/docs/roboevolve/configuration)中的物品名称。拉开下层抽屉，依次放入两件物品，确认没有部件伸出后再关上抽屉。
+
+## 成功条件
+
+- **两件物品**的碰撞几何均在下层抽屉的内部边界内，最高点不超出净空，各自最低点距抽屉底面不超过 8 mm。
+- **下层抽屉**关节距完全闭合位置不超过 12 mm。
+
+关抽屉时会再次检查两件物品的位置。如果状态停在 `closing`，请检查是否有物品被挤出。
+
+判定实现　`task/tabletop/put_object_cabinet.py` → `_contained_and_closed`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task tabletop.put_object_cabinet
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.put_object_cabinet
+```

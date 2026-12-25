@@ -1,0 +1,68 @@
+---
+title: "并行采集与布局复现"
+description: "将四个环境分配到两个场景，再按报告中的种子和布局重建一个世界。"
+---
+
+**同一世界的环境并行运行，多个世界依次启动。** 首次采集前，请检查 [Newton 运行库](/zh/docs/roboevolve/dependencies#newton)和 [Isaac Lab 混合布局支持](/zh/docs/roboevolve/dependencies#mixed-layouts)。
+
+## 分配环境
+
+示例从拨动开关的 3DGS 场景池自动选择两个背景，须先[补齐 InteriorGS 点云](/zh/docs/roboevolve/assets#interiorgs)。`--num-envs` 指定环境总数，`--num-scenes` 限制背景数量。
+
+```bash
+out=runs/switch-batch
+bash script/launch/collect.sh --task tabletop.turn_switch \
+  --num-envs 4 --num-scenes 2 --set 'episode_ids=[1,2,3,4]' \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+<Diagram lang="zh" title="四个环境如何分配到两个世界？" chart={`
+flowchart TD
+    A["4 个环境 · 2 个背景"] --> B["世界 1<br/>布局 1、2 并行运行"]
+    B --> C["世界 2<br/>布局 3、4 并行运行"]
+    C --> D["report.json<br/>汇总 4 个回合"]
+`} />
+
+要让四个环境同时运行，将 `--num-scenes` 改为 `1`。若不能均分，前面的世界各多分一个环境。指定 `--scene-id` 或使用 HDR 背景时，启动器只创建一个世界。
+
+`episode_ids` 可省略。显式指定时，按环境顺序提供互不重复的布局 ID。HDF5 文件单独编号。
+
+## 定位报告与轨迹
+
+多世界采集时，根目录的 `metadata.json` 和 `report.json` 汇总所有回合。先读 `scenes`，找到每个世界的环境数、种子和元数据路径。
+
+- 本例的分报告位于 `worlds/<场景 ID>/report.json`。如果把 `--report` 指向其他目录，分报告随之写入该目录下的 `worlds/`。
+- 在各世界的 `datasets/frames/metadata.json` 中查找轨迹。不同世界都可能有 `episode0.hdf5`。
+- 只有一个世界时，输出目录与[单条采集](/zh/docs/roboevolve/collect)相同。
+
+## 复现第一个世界
+
+自动从多个候选背景选景时，启动器会为每个世界派生种子。手动指定 `--scene-id` 时，使用分报告中的 `seed` 和 `initial_episode_ids` 复现该世界。
+
+```bash
+python - <<'PY'
+import json
+import subprocess
+from pathlib import Path
+
+root = Path("runs/switch-batch")
+summary = json.loads((root / "report.json").read_text())
+scene = next(iter(summary["scenes"]))
+world = json.loads((root / "worlds" / scene / "report.json").read_text())
+ids = world["initial_episode_ids"]
+subprocess.run([
+    "bash", "script/launch/collect.sh", "--task", summary["task"],
+    "--scene-id", scene, "--seed", str(world["seed"]),
+    "--num-envs", str(len(ids)), "--set", "episode_ids=" + json.dumps(ids),
+    "--trajectory-dir", "runs/switch-repeat", "--report", "runs/switch-repeat/report.json",
+], check=True)
+PY
+```
+
+保持资产版本、随机化设置和环境顺序一致，核对两份报告中的 `initial_episode_ids` 和 `layout_episode_ids`。
+
+<Callout type="info">
+相同的初始布局仍可能产生不同的关节轨迹和总帧数。比较任务结果时逐回合核对成功判定，比较动作时按仿真时间对齐[轨迹](/zh/docs/roboevolve/dataset)。
+</Callout>
+
+[评测时的布局字段](/zh/docs/roboevolve/reports) · [选择并行数](/zh/docs/roboevolve/parallelism)

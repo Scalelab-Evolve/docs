@@ -1,0 +1,72 @@
+---
+title: "HDF5 数据格式"
+description: "读取单回合的图像、关节与任务指令，按仿真时间对齐采样点。"
+---
+
+[采集专家轨迹](/zh/docs/roboevolve/collect)默认将每个环境的每个回合写入一个 HDF5 文件。先在 `datasets/frames/metadata.json` 的 `episodes` 中找到文件名和回合结果，`fields` 列出该次采集的数据字段及存储类型。
+
+## 读取一条轨迹
+
+在仓库根目录用 `h5py` 打开拨动开关示例的第一条轨迹。
+
+```python
+import h5py
+
+path = "runs/switch/datasets/frames/data/episode0.hdf5"
+with h5py.File(path) as f:
+    print(f.attrs["frames"], f.attrs["complete"], f.attrs["success"])
+    print(f["data/sensor/head_camera/rgb"].shape)
+    print(f["data/robot/robot/target_qpos"].shape)
+```
+
+`frames` 是录制帧数 `T`。默认头部图像的形状为 `(T, 240, 320, 3)`，关节目标为 `(T, 16)`。筛选成功示范时，检查 `complete` 和 `success` 是否都为真。
+
+**回合与指令。** 文件属性 `world_id`、`env_id` 和 `episode_id` 对应本世界的回合记录。任务提供语言指令时，用 `f.attrs["description"]` 读取主指令，用 `f["instructions"].asstr()[:]` 读取指令列表。
+
+## 相机图像
+
+每路 RGB 图像的形状为 `(T, H, W, 3)`，类型为 `uint8`。在同一相机组下可读取内参 `intrinsic_matrices`、位置 `pos_w` 和朝向 `quat_w_world`。
+
+| 相机 | HDF5 路径 | 策略输入 |
+| --- | --- | --- |
+| 头部 | `data/sensor/head_camera/rgb` | `cam_head` |
+| 左腕 | `data/sensor/left_camera/rgb` | `cam_left` |
+| 右腕 | `data/sensor/right_camera/rgb` | `cam_right` |
+| [第三视角](/zh/docs/roboevolve/replay) | `data/sensor/third_view_camera/rgb` | 默认不传给策略 |
+
+## 关节与底盘
+
+下表中的字段均位于 `data/robot/robot/` 下。底盘字段仅用于移动任务。
+
+| 字段 | 形状 | 含义 |
+| --- | --- | --- |
+| `qpos` | `(T, 16)` | 实测关节位置 |
+| `target_qpos` | `(T, 16)` | 控制器收到的关节目标 |
+| `chassis/command` | `(T, 2)` | 前进速度和偏航角速度指令 |
+| `chassis/pose` | `(T, 7)` | 底盘位姿 |
+| `chassis/velocity` | `(T, 6)` | 底盘线速度和角速度 |
+
+`qpos` 与 `target_qpos` 的列顺序相同。用 Python 切片 `0:6`、`6:8`、`8:14`、`14:16` 依次取出左臂、左夹爪双指、右臂、右夹爪双指。默认 [ACT 接口](/zh/docs/roboevolve/actions)每侧只传第一根手指的位置。
+
+## 对齐采样时间
+
+同一回合中，各数据流的第 `i` 行对应同一个采样点。拨动开关任务的物理频率为 240 Hz，每 4 个物理步执行一次控制，每 6 个控制步常规采样一次，标称采样率为 10 Hz。
+
+专家还会保留动作边界和结束帧。例如常规采样在第 1、7、13 步，若动作在第 9 步结束，轨迹中还可能多出第 9 步。
+
+| 索引 | 用途 |
+| --- | --- |
+| `index/simulation_time` | 按仿真时间对齐或重采样，单位为秒 |
+| `index/physics_step_count` | 查询该帧对应的累计物理步数 |
+| `index/frame_index`、`index/row_index` | 定位写入批次及批内行号。并行录制时，单条轨迹的批次编号可能不连续 |
+
+## 导出 LeRobot 格式 [#lerobot]
+
+如需 LeRobot v3 格式，在仓库根目录单独安装写入依赖。
+
+```bash
+python -m venv .cache/lerobot-env
+.cache/lerobot-env/bin/python -m pip install -e '.[datasets-lerobot]'
+```
+
+重新采集时使用新输出目录，追加 `--dataset lerobo`。启动器会自动选用上述环境。默认将 `qpos` 写入 `observation.state`，将 `target_qpos` 写入 `action`。映射见 `config/plugin/dataset/lerobo.yml`。

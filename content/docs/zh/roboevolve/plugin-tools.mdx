@@ -1,0 +1,82 @@
+---
+title: "编写插件"
+description: "注册一个只读工具，在本地验证关节行程阈值，再接入任务会话。"
+---
+
+[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)要求开关至少走完全行程的 80%。下面用一个只读工具判断行程是否达标。输入 `travel` 是归一化行程，例如 `0.85` 表示已走完全行程的 85%。这个示例保留任务原有的成功判定。
+
+## 1. 注册工具
+
+在 RoboEvolve 源码目录中新建 `plugin/tool/travel.py`。`plugin.tool` 已随主仓分发，可直接在此包下添加模块。
+
+```python
+from roboevolve.plugin import ExecutionSpec, tool
+
+
+def resolve_config(cfg):
+    return {"threshold": cfg.get("threshold", 0.8)}
+
+
+def register(manager, cfg):
+    @tool("example.reached", execution=ExecutionSpec(access="observe"))
+    def reached(observation, args):
+        return args["travel"] >= cfg.threshold
+
+    manager.register(reached)
+```
+
+| 名称 | 用途 |
+| --- | --- |
+| `tool.travel` | 模块名。加载器先调用可选的 `resolve_config(cfg)`，再将结果传给 `register(manager, cfg)`。无配置的模块可只定义 `register(manager)`。 |
+| `example.reached` | 工具名。`@tool` 声明工具，`manager.register` 完成注册。同一管理器内的工具名必须唯一。 |
+| `observation`、`args` | 当前观测和调用参数。`access="observe"` 声明只读访问。本例只读取 `args["travel"]`。 |
+
+## 2. 在本地验证
+
+激活[仿真环境](/zh/docs/roboevolve/install)，在仓库根目录新建 `demo.py`。本例无需启动仿真场景或下载资产。
+
+```python
+from roboevolve.plugin import PluginManager
+
+manager = PluginManager()
+try:
+    manager.load_modules("tool.travel")
+    print(manager.invoke("example.reached", {"travel": 0.85}))
+finally:
+    manager.close()
+```
+
+```bash
+python demo.py
+```
+
+预期输出为 `True`，因为 `0.85` 高于默认阈值 `0.8`。若找不到工具，在 `manager.close()` 前调用 `manager.specs()` 查看已注册的工具名。
+
+## 3. 接入任务会话
+
+以 `task/tabletop/turn_switch.py` 为例，在任务的 `__init__` 中调用 `super().__init__(**options)` 后加入以下两行。将模块追加到原有列表，并按模块名把阈值设为 `0.9`。
+
+```python
+self.cfg.tools = (*self.cfg.tools, "tool.travel")
+self.cfg.plugins["tool.travel"] = {"threshold": 0.9}
+```
+
+在 `run_episode(self, session)` 中，使用会话已有的管理器，按工具名前缀 `example` 调用 `reached`。
+
+```python
+reached = session.tools("example").reached(travel=0.85)
+```
+
+此时结果为 `False`。输入仍是 `0.85`，任务配置将阈值提高到了 `0.9`。实际使用时，从 `actor/switch/qpos` 读取目标关节的位置 `q`，按 `(q - q_min) / (q_max - q_min)` 计算行程后传入工具。
+
+## 插件编写规则
+
+| 项目 | 规则 |
+| --- | --- |
+| 模块发现 | 源码加载器识别 `pyproject.toml` 中声明的插件包及其普通 Python 模块。新增子包时，创建 `__init__.py` 并将包名加入 `[tool.setuptools.packages.find]` 的 `include`。 |
+| 依赖与配置 | 在 `register` 中通过 `manager.load_modules` 加载依赖。循环依赖会报错。同一管理器中，模块加载后配置固定。 |
+| 并行环境 | 通过任务会话调用时，解释器将有序的 `env_ids` 元组放入 `args`。调用方不要再传 `env_id` 或 `env_ids`。批量命令须覆盖本次选中的所有环境。 |
+| 仿真状态 | 计算工具返回数据。修改世界的工具返回 `ActionCommand` 或 `Interaction`，由会话解释器执行。多步工具用 `yield` 逐条发出命令。 |
+| 资源释放 | 有状态的工具可继承 `BaseTool` 并实现 `close()`。工具只释放自己创建的资源，管理器负责关闭已注册的工具。 |
+
+任务判定和场景重置的实现分别见 `plugin/check/__init__.py` 和 `plugin/interaction/reset.py`。

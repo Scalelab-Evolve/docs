@@ -1,0 +1,68 @@
+---
+title: "Parallel collection and layout replay"
+description: "Split four environments across two scenes and recreate one world from its recorded seed and layout."
+---
+
+**Environments within a world run in parallel. Worlds run in sequence.** Check the [Newton runtime](/en/docs/roboevolve/dependencies#newton) and [mixed layout support in Isaac Lab](/en/docs/roboevolve/dependencies#mixed-layouts) before your first run.
+
+## Assign environments
+
+[Download the InteriorGS point clouds](/en/docs/roboevolve/assets#interiorgs) first. This example automatically selects two backgrounds from the switch task’s 3DGS scene pool. `--num-envs` sets the total number of environments and `--num-scenes` limits the number of backgrounds.
+
+```bash
+out=runs/switch-batch
+bash script/launch/collect.sh --task tabletop.turn_switch \
+  --num-envs 4 --num-scenes 2 --set 'episode_ids=[1,2,3,4]' \
+  --trajectory-dir "$out" --report "$out/report.json"
+```
+
+<Diagram lang="en" title="How do four environments run across two worlds?" chart={`
+flowchart TD
+    A["4 environments · 2 backgrounds"] --> B["World 1<br/>Layouts 1 and 2 run together"]
+    B --> C["World 2<br/>Layouts 3 and 4 run together"]
+    C --> D["report.json<br/>Results for all 4 episodes"]
+`} />
+
+Set `--num-scenes 1` to run all four environments at once. Earlier worlds receive any extra environments when the split is uneven. An explicit `--scene-id` or an HDR background keeps all environments in one world.
+
+The optional `episode_ids` list assigns one unique layout ID per environment in order. HDF5 files have their own numbering.
+
+## Locate reports and trajectories
+
+For multiple worlds, the root `metadata.json` and `report.json` summarize all episodes. Read `scenes` to find each world’s environment count, seed and metadata path.
+
+- In this example, each world writes a report to `worlds/<scene ID>/report.json`. If you choose another directory for `--report`, look in its `worlds/` subdirectory.
+- Check `datasets/frames/metadata.json` inside each world for trajectory files. Several worlds can each have an `episode0.hdf5`.
+- A single world uses the [single-episode directory layout](/en/docs/roboevolve/collect).
+
+## Recreate the first world
+
+When selecting from multiple backgrounds, the launcher derives a seed for each world. To recreate a world, set `--scene-id` explicitly and reuse `seed` and `initial_episode_ids` from that world’s report.
+
+```bash
+python - <<'PY'
+import json
+import subprocess
+from pathlib import Path
+
+root = Path("runs/switch-batch")
+summary = json.loads((root / "report.json").read_text())
+scene = next(iter(summary["scenes"]))
+world = json.loads((root / "worlds" / scene / "report.json").read_text())
+ids = world["initial_episode_ids"]
+subprocess.run([
+    "bash", "script/launch/collect.sh", "--task", summary["task"],
+    "--scene-id", scene, "--seed", str(world["seed"]),
+    "--num-envs", str(len(ids)), "--set", "episode_ids=" + json.dumps(ids),
+    "--trajectory-dir", "runs/switch-repeat", "--report", "runs/switch-repeat/report.json",
+], check=True)
+PY
+```
+
+Keep asset versions, randomization settings and environment order fixed. Compare `initial_episode_ids` and `layout_episode_ids` in both reports.
+
+<Callout type="info">
+Joint trajectories and frame counts can vary even with the same initial layout. Check each episode’s success flag to compare outcomes. To compare actions, align the [trajectories](/en/docs/roboevolve/dataset) by simulation time.
+</Callout>
+
+[Layout fields in evaluation reports](/en/docs/roboevolve/reports) · [Choose a batch size](/en/docs/roboevolve/parallelism)

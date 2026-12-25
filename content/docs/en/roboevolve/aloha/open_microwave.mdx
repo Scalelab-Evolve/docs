@@ -1,0 +1,32 @@
+---
+title: "Open the microwave"
+description: "Locate the microwave handle and pull the door along its hinge arc."
+---
+
+| Task ID | Robot | Default physics | Eval step limit |
+| --- | --- | --- | ---: |
+| `tabletop.open_microwave` | `aloha-agilex` | `newton_mjwarp` | 3540 |
+
+## Scene and actions
+
+The microwave is fixed to the table with its door closed. Locate the hinge and handle, grasp the handle and pull along the door’s arc. The expert targets 58% of the hinge range to allow for rebound after release.
+
+## Success criteria
+
+The door must open through at least **47%** of the hinge range. The closed position is 0°. The check uses the absolute angle because the opening direction can vary by model.
+
+Check implementation · `task/tabletop/open_microwave.py` → `_door_opened`
+
+## Run the task
+
+[Collect an expert demonstration](/en/docs/roboevolve/collect) from the repository root.
+
+```bash
+bash script/launch/collect.sh --task tabletop.open_microwave
+```
+
+Start [XPolicyLab](/en/docs/roboevolve/xpolicylab) before [evaluating the policy](/en/docs/roboevolve/evaluation).
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.open_microwave
+```

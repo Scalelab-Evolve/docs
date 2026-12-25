@@ -1,0 +1,45 @@
+---
+title: "Plugin overview"
+description: "Find plugin modules and tool names by function and check which dependencies each task needs."
+---
+
+## Modules and tools
+
+A plugin module registers tools. A task lists modules in `cfg.tools` and configures them by module name in `cfg.plugins`. Within a task session, call each tool by its registered name.
+
+For example, after loading `perception` in the [switch task](/en/docs/roboevolve/aloha/turn_switch), call `perception.read` in `run_episode(self, session)` to read the switch joint positions.
+
+```python
+perception = session.tools("perception")
+qpos = perception.read("actor/switch/qpos")
+```
+
+Module names and tool prefixes can differ. For example, `tool.planner` registers `planner.plan`, which you access through `session.tools("planner")`.
+
+## Find a plugin
+
+| Module | Example tools | Purpose |
+| --- | --- | --- |
+| `randomizer` | `interaction.place_objects` | Load layout tools to sample objects and poses for a [scene and episode](/en/docs/roboevolve/collect-batch). |
+| `interaction` | `scene.reset` | Reset selected environments. |
+| `perception` | `perception.read` | Read observation fields available to the current session. |
+| `tool.planner` | `planner.plan` | Route a motion request to a planner. |
+| `skill` | `skill.pick`, `skill.place` | Combine [grasping, placement, bimanual and material handling skills](/en/docs/roboevolve/skills). |
+| `skill.navigation` | `navigation.move_to_pose` | Drive a mobile base to a target pose. |
+| `check` | `check.step`, `check.result` | Update a task check and read its result. |
+| `dataset` | `datasets.save`, `datasets.finish` | Record [expert trajectories](/en/docs/roboevolve/collect) and finalize exports. |
+| `eval` | `eval.run` | Run [closed-loop policy evaluation](/en/docs/roboevolve/evaluation). |
+
+## Runtime dependencies
+
+RoboEvolve v0.2.0 includes the modules listed above. The `skill` module loads cloth and fluid skills. Mobile tasks also load `skill.navigation`. Install the dependencies for your use case.
+
+| Use case | Dependencies |
+| --- | --- |
+| Arm motion planning | Install [cuRobo](/en/docs/roboevolve/dependencies#curobo) or [Pink](/en/docs/roboevolve/dependencies#pink) for the robot. |
+| Cloth folding and pouring | The default configurations require the [LambdaSim runtime](/en/docs/roboevolve/dependencies#lambdasim). |
+| LeRobot export | Install the writer dependencies and select [`--dataset lerobo`](/en/docs/roboevolve/dataset). |
+| External policy evaluation | Set up the [XPolicyLab client and policy server](/en/docs/roboevolve/xpolicylab). |
+| Playground and Exam | Install the [RoboRSIBench plugin](/en/docs/roborsibench/install) separately. |
+
+[Write your first plugin](/en/docs/roboevolve/plugin-tools)

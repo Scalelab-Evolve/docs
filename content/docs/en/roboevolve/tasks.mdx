@@ -1,0 +1,36 @@
+---
+title: "Task catalog"
+description: "Look up task IDs, default evaluation limits and success criteria for the ten manipulation tasks."
+---
+
+## Manipulation Suite [#aloha-10]
+
+[Expert collection](/en/docs/roboevolve/collect) and [policy evaluation](/en/docs/roboevolve/evaluation) use the same `--task` argument. For example, pass `--task tabletop.turn_switch` to flip a switch. Select a task to see its scene, success criteria and commands.
+
+| Type | Task | `--task` | Eval step limit |
+| --- | --- | --- | ---: |
+| Tabletop | [Flip a switch](/en/docs/roboevolve/aloha/turn_switch) | `tabletop.turn_switch` | 1020 |
+| Tabletop | [Open a laptop](/en/docs/roboevolve/aloha/open_laptop) | `tabletop.open_laptop` | 3540 |
+| Tabletop | [Open the microwave](/en/docs/roboevolve/aloha/open_microwave) | `tabletop.open_microwave` | 3540 |
+| Tabletop | [Put two objects in a drawer](/en/docs/roboevolve/aloha/put_object_cabinet) | `tabletop.put_object_cabinet` | 4200 |
+| Mobile | [Discard two bottles](/en/docs/roboevolve/aloha/put_bottles_dustbin_mobile) | `mobile.put_bottles_dustbin_mobile` | 2400 |
+| Mobile | [Load a pizza into the oven](/en/docs/roboevolve/aloha/place_pizza_oven_mobile) | `mobile.place_pizza_oven_mobile` | 6000 |
+| AutoBio | [Loosen a tube cap](/en/docs/roboevolve/aloha/autobio_screw_loose) | `autobio.screw_loose` | 5900 |
+| AutoBio | [Transfer a test tube](/en/docs/roboevolve/aloha/autobio_transfer_tube) | `autobio.transfer_tube` | 900 |
+| Fluid | [Pour a drink](/en/docs/roboevolve/aloha/pour_drink) | `tabletop.pour_drink` | 1800 |
+| Cloth | [Fold a shirt](/en/docs/roboevolve/aloha/fold_cloth) | `tabletop.fold_cloth` | 2400 |
+
+The limits count control steps with the default settings, including navigation for mobile tasks. See [task configuration](/en/docs/roboevolve/configuration) for the step limits and physics settings.
+
+## Prerequisites
+
+Follow the [asset download instructions](/en/docs/roboevolve/assets) to prepare the robots, objects and backgrounds. The package includes the AutoBio lab backgrounds. Download the default 3DGS backgrounds for the other tasks separately. All tasks can share one asset directory.
+
+| Task type | Robot | Default physics backend and installation |
+| --- | --- | --- |
+| Tabletop | `aloha-agilex` | [Newton MJWarp](/en/docs/roboevolve/dependencies#newton) |
+| Mobile | `aloha-agilex-mobile` | [Newton MJWarp](/en/docs/roboevolve/dependencies#newton) |
+| AutoBio | `aloha-agilex` | [MuJoCo AutoBio](/en/docs/roboevolve/dependencies#autobio) |
+| Fluid and cloth | `aloha-agilex` | [LambdaSim](/en/docs/roboevolve/dependencies#lambdasim) |
+
+To fix a background or inspect an initial layout, see [Run a task scene](/en/docs/roboevolve/run-scene). The [RoboRSIBench task table](/en/docs/roborsibench/tasks) lists the supermarket, kitchen and laboratory benchmarks. The benchmark laboratory uses `lab.*` IDs. The tube tasks on this page use `autobio.*`.

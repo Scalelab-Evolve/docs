@@ -1,0 +1,66 @@
+---
+title: "接入 XPolicyLab"
+description: "启动一个无需权重的策略服务，用两个控制步验证观测和动作传输。"
+---
+
+[评测插件](/zh/docs/roboevolve/plugins)通过 WebSocket 将观测发送给 XPolicyLab，策略服务返回动作序列。已有兼容服务时，可直接[运行评测](/zh/docs/roboevolve/evaluation)。
+
+## 安装客户端和服务端
+
+在同一台机器上打开两个终端，分别激活仿真环境并进入 RoboEvolve 仓库根目录。在其中一个终端安装 [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab)。
+
+```bash
+git clone https://github.com/XPolicyLab/XPolicyLab.git ../XPolicyLab
+python -m pip install -e ../XPolicyLab
+```
+
+## 终端一 · 启动策略服务
+
+`Hold` 使用固定式 ALOHA 的当前关节位置作为下一步目标。启动后保持服务运行。
+
+```bash
+python - <<'PY'
+import asyncio
+from XPolicyLab.client_server.ws.model_server import PolicyServer, PolicyServerConfig
+
+class Hold:
+    def reset(self):
+        self.state = None
+
+    def update_obs(self, obs):
+        self.state = obs["state"]
+
+    def get_action(self):
+        return [self.state]
+
+    def on_trial_end(self, result):
+        print(result["envs"], flush=True)
+
+server = PolicyServer(Hold(), PolicyServerConfig(host="127.0.0.1", port=19000))
+asyncio.run(server.serve_forever())
+PY
+```
+
+## 终端二 · 验证通信
+
+准备好[拨动开关场景的点云](/zh/docs/roboevolve/assets#interiorgs)后，运行两个控制步，关闭录像。
+
+```bash
+bash script/launch/eval_policy.sh --task tabletop.turn_switch --scene-id 0637_841444 \
+  --max-steps 2 --no-eval-video --report hold.json
+```
+
+打开 `hold.json`，查看数组中的第一条记录。`inference_calls` 应为 `2`，`envs["0"].status` 应为 `truncated`。保持策略没有执行拨动动作，因此达到步数上限后结束。更多字段见[评测报告](/zh/docs/roboevolve/reports)。
+
+## 替换为自己的策略
+
+在终端一按 Ctrl+C 停止示例服务。用自己的策略替换 `Hold`，保留以下接口并重新启动服务。
+
+| 方法 | 职责 |
+| --- | --- |
+| `reset()` | 每轮开始时清空策略历史 |
+| `update_obs(obs)` | 读取指令、图像和关节状态，更新策略输入 |
+| `get_action()` | 根据最新输入返回非空[动作序列](/zh/docs/roboevolve/actions) |
+| `on_trial_end(result)` | 可选，读取各环境的结果 |
+
+移动任务还需返回[底盘速度指令](/zh/docs/roboevolve/actions)。同时运行多个环境时，改用[批量接口](/zh/docs/roboevolve/eval-batch)。

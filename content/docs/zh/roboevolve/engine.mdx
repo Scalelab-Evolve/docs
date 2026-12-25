@@ -1,0 +1,56 @@
+---
+title: "仿真架构"
+description: "了解任务、插件与仿真引擎如何协作，以及物理步、控制步和相机采样之间的关系。"
+---
+
+## 分层设计
+
+RoboEvolve 将仿真平台分为六层。[专家采集](/zh/docs/roboevolve/collect)时，专家程序调用[插件](/zh/docs/roboevolve/plugins)完成规划和操作。[策略评测](/zh/docs/roboevolve/evaluation)时，外部策略根据观测输出动作。两者共用同一套场景、仿真引擎和任务判据。
+
+<Architecture lang="zh" alt="RoboEvolve 六层架构。策略层负责决策，插件层提供技能和任务判定，交互层接收控制指令并管理观测权限，观测层汇集图像和状态，场景层定义机器人与环境，引擎层负责物理仿真、场景数据交换和渲染。" />
+
+**交互层与观测层**决定策略能控制什么、看到什么。以[倒饮料](/zh/docs/roboevolve/aloha/pour_drink)为例，任务判定根据粒子位置计算杯中液量是否达到 150 mL，并检查瓶子是否竖直放回原位附近。默认[策略输入](/zh/docs/roboevolve/actions)只有头部和双腕图像、关节状态与任务指令。杯中液量和录像的第三视角均不传给策略。
+
+**场景层与引擎层**把同一个场景用于仿真和渲染。物理后端更新机器人与物体的状态，渲染器通过图中的 Fabric 读取位姿和动态几何，生成相机图像。图中的后端名称仅作示例，v0.2.0 可用的参数和组合见[物理后端与求解器](/zh/docs/roboevolve/physics)和[渲染器与相机](/zh/docs/roboevolve/rendering)。
+
+## 从动作到观测
+
+<Diagram lang="zh" title="从控制指令到观测" chart={`
+%%{init: {"flowchart": {"rankSpacing": 22, "nodeSpacing": 22, "padding": 8}}}%%
+flowchart TD
+    A["专家程序或外部策略"] -->|动作| B["任务会话与仿真世界"]
+    B -->|控制目标| C["物理后端"]
+    C -->|位姿与动态几何| D["场景数据桥接"]
+    D --> E["相机渲染器"]
+    E -->|图像| F["观测"]
+    C -->|关节与物体状态| F
+    C -->|任务状态| G["任务判定"]
+    F --> H["轨迹记录或策略输入"]
+`} />
+
+一次控制步内，任务会话提交控制目标，物理后端按 `decimation` 指定的次数推进仿真。渲染器读取更新后的位姿和动态几何，按相机请求生成图像。任务判定可以直接读取仿真状态，采集器和策略分别读取各自配置的字段。
+
+## 步长与采样频率
+
+以[拨动开关](/zh/docs/roboevolve/aloha/turn_switch)的默认专家采集配置为例。
+
+| 项目 | 配置 | 频率 (Hz) |
+| --- | --- | ---: |
+| 物理步 | 每步推进 1/240 秒 | 240 |
+| 控制步 | 每 4 个物理步更新一次控制目标 | 60 |
+| 常规采样 | 每 6 个控制步记录一次 | 10 |
+
+`EngineContext.step()` 推进仿真时间，`render()` 刷新显示，`capture()` 读取相机图像。采集图像不会额外推进物理。动作边界可能增加记录帧，对齐图像和动作时请使用 [HDF5 时间戳](/zh/docs/roboevolve/dataset)。
+
+## 后端接口
+
+| 接口 | 职责 |
+| --- | --- |
+| `EngineContext` | 管理引擎实例的初始化、步进、重置和资源释放。 |
+| `PhysicsBackend` | 执行物理步，提供仿真状态和场景数据源。 |
+| `SceneDataBridge` | 将场景数据源连接到渲染器。`SceneFrame` 包含变换、动态几何及各自的版本号。 |
+| `RendererBackend` | 绑定场景数据，按请求采集相机图像。 |
+
+实现渲染器时，读取 `SceneFrame` 前先调用 `frame.ready.wait()`。帧内数组由数据源持有，跨步保留的数据需在下次写入前复制。场景帧定义见 `roboevolve/engine/contracts.py`。
+
+[选择并行环境数](/zh/docs/roboevolve/parallelism)

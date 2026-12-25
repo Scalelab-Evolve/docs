@@ -3,16 +3,16 @@ import { ArrowUpRight, Waypoints, Terminal, Boxes, Network, Download, ListChecks
 
 export function Overview({ lang, simulator = false }: { lang: string; simulator?: boolean }) {
   const zh = lang === 'zh';
-  const stages = [Play, BookOpen, ClipboardCheck, ChartColumn];
+  const stages = simulator ? [ListChecks, Boxes, Play, ClipboardCheck] : [Play, BookOpen, ClipboardCheck, ChartColumn];
   const items = simulator ? [
     { url: 'roboevolve/install', title: zh?'安装 RoboEvolve':'Install RoboEvolve', icon: Download,
-      desc: zh?'配置仿真环境、插件与场景资产':'Set up simulation and assets' },
-    { url: 'roboevolve/first-scene', title: zh?'运行首个场景':'Run a first scene', icon: Terminal,
-      desc: zh?'加载超市 A1 并读取评分报告':'Run supermarket A1 and read its report' },
-    { url: 'roborsibench/tasks', title: zh?'浏览任务表':'Browse tasks', icon: ListChecks,
-      desc: zh?'查询三个场景的 30 个任务 ID':'Find the 30 task IDs across three scenes' },
-    { url: 'roborsibench', title: zh?'评测机器人策略':'Evaluate a policy', icon: Waypoints,
-      desc: zh?'了解 RoboRSIBench 的评测流程':'Explore RoboRSIBench protocols' },
+      desc: zh?'配置仿真环境与任务依赖':'Set up the simulation environment' },
+    { url: 'roboevolve/assets', title: zh?'下载场景资产':'Download assets', icon: Boxes,
+      desc: zh?'获取机器人、物体与背景':'Get robots, objects and backgrounds' },
+    { url: 'roboevolve/first-task', title: zh?'运行第一个任务':'Run your first task', icon: Terminal,
+      desc: zh?'拨动开关并读取专家轨迹':'Flip a switch and read the trajectory' },
+    { url: 'roboevolve/evaluation', title: zh?'评测策略':'Evaluate a policy', icon: Waypoints,
+      desc: zh?'接入策略并查看评测结果':'Connect a policy and inspect results' },
   ] : [
     { url: 'roborsibench/quickstart', title: zh?'运行首个策略':'Run a policy', icon: Terminal,
       desc: zh?'通过超市 A1 验证策略接入':'Verify integration on A1' },
@@ -27,9 +27,9 @@ export function Overview({ lang, simulator = false }: { lang: string; simulator?
     <div className="bench-flow">
       {(simulator ? [
         [zh?'选择任务':'Task',zh?'任务 ID':'Task ID'],
-        [zh?'初始化':'Setup',zh?'场景与种子':'Scene and seed'],
-        [zh?'仿真交互':'Simulation',zh?'观测与动作':'Observe and act'],
-        [zh?'任务判定':'Check',zh?'完成与进度':'Success and progress'],
+        [zh?'加载场景':'Scene',zh?'本体与物体':'Robot and objects'],
+        [zh?'执行动作':'Control',zh?'专家或策略':'Expert or policy'],
+        [zh?'检查结果':'Result',zh?'成功判据':'Success criteria'],
       ] : [
         [zh?'初始化':'Initialize',zh?'策略快照':'Snapshot'],
         [zh?'练习':'Playground',zh?'经验迭代':'Iterate'],
@@ -38,7 +38,7 @@ export function Overview({ lang, simulator = false }: { lang: string; simulator?
       ]).map(([title,sub], index) => {
         const Icon = stages[index];
         return <div key={title}>
-          <span aria-hidden="true">{simulator ? String(index + 1).padStart(2, '0') : <Icon size={17}/>}</span>
+          <span aria-hidden="true"><Icon size={17}/></span>
           <strong>{title}</strong><small>{sub}</small>
         </div>;
       })}

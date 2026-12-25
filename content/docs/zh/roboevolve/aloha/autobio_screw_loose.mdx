@@ -1,0 +1,38 @@
+---
+title: "拧松试管盖"
+description: "稳定试管，旋松管盖，将它与管身分离并保持夹持。"
+---
+
+| 任务 ID | 本体 | 默认物理后端 | 评测步数上限 |
+| --- | --- | --- | ---: |
+| `autobio.screw_loose` | `aloha-agilex` | `mujoco-autobio` | 5900 |
+
+## 场景与操作
+
+带盖试管竖直插在试管架中。专家用左臂固定管身，右臂夹住管盖，分次转动手腕。螺纹脱开后，提起管盖并保持夹持。
+
+## 成功条件
+
+默认使用 MuJoCo AutoBio，以下条件须连续 **3 次** 同时满足。
+
+- 螺纹已脱开，管盖与管身的两组接触读数均为零。
+- 夹盖的指尖仍与管盖接触。
+- 管盖参考点相对试管原点的竖直高度大于 15 cm。
+
+状态依次从 `working` 进入 `lifting`、`holding` 并完成。可在采集记录的 `sensor/screw/contacts` 中核对接触。初始孔位错位、管盖穿入管身、越界或掉落都可能导致提前失败。
+
+判定实现　`task/autobio/screw_loose.py` → `_cap_loosened`
+
+## 运行任务
+
+在仓库根目录[采集专家示范](/zh/docs/roboevolve/collect)。
+
+```bash
+bash script/launch/collect.sh --task autobio.screw_loose
+```
+
+启动 [XPolicyLab](/zh/docs/roboevolve/xpolicylab) 后运行[策略评测](/zh/docs/roboevolve/evaluation)。
+
+```bash
+bash script/launch/eval_policy.sh --task autobio.screw_loose
+```
